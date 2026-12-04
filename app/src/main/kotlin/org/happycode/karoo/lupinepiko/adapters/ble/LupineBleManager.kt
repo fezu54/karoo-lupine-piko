@@ -7,6 +7,7 @@ import com.juul.kable.Characteristic
 import com.juul.kable.DiscoveredCharacteristic
 import com.juul.kable.DiscoveredService
 import com.juul.kable.Peripheral
+import com.juul.kable.PeripheralBuilder
 import com.juul.kable.Scanner
 import com.juul.kable.State
 import com.juul.kable.WriteType
@@ -39,7 +40,7 @@ class LupineBleManager(
     private val address: String,
     private val scope: CoroutineScope,
     scanner: Scanner<Advertisement>? = null,
-    private val peripheralFactory: (Advertisement) -> Peripheral = { Peripheral(it) },
+    private val peripheralFactory: (Advertisement) -> Peripheral = { Peripheral(it, configurePeripheral) },
 ) {
     private val internalScanner: Scanner<Advertisement> by lazy {
         scanner ?: Scanner {
@@ -204,5 +205,6 @@ class LupineBleManager(
     companion object {
         private const val TAG = "LUPINE_BLE"
         private val RECONNECT_DELAY = 5.seconds
+        internal val configurePeripheral: PeripheralBuilder.() -> Unit = { mtu = null }
     }
 }
