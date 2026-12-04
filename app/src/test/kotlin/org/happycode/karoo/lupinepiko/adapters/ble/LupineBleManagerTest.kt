@@ -4,6 +4,7 @@ import com.juul.kable.Advertisement
 import com.juul.kable.DiscoveredCharacteristic
 import com.juul.kable.DiscoveredService
 import com.juul.kable.Peripheral
+import com.juul.kable.PeripheralBuilder
 import com.juul.kable.Scanner
 import com.juul.kable.State
 import com.juul.kable.WriteType
@@ -17,6 +18,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.unmockkAll
+import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -303,5 +305,16 @@ class LupineBleManagerTest : ShouldSpec({
             coVerify(exactly = 1) { peripheral.disconnect() }
             coVerify(exactly = 1) { peripheral.close() }
         }
+    }
+
+    should("disable automatic MTU request in peripheral configuration") {
+        // given
+        val builder = mockk<PeripheralBuilder>(relaxed = true)
+
+        // when
+        LupineBleManager.configurePeripheral(builder)
+
+        // then
+        verify { builder.mtu = null }
     }
 })
