@@ -25,7 +25,7 @@ kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 
 [libraries]
-hammerhead-karoo-ext = { group = "io.hammerhead", name = "karoo-ext", version = "1.1.9" }
+hammerhead-karoo-ext = { group = "io.hammerhead", name = "karoo-ext", version = "1.1.10" }
 kable-core = { module = "com.juul.kable:kable-core", version.ref = "kable" }
 timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
 
