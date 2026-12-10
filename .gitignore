@@ -12,3 +12,7 @@ local.properties
 /.antigravitycli
 /ref-companion
 
+# Agent worktrees and helper caches
+.worktrees/
+.agents/skills/dev-implement/scripts/.cache/
+
