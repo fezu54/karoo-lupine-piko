@@ -1,5 +1,6 @@
 package org.happycode.karoo.lupinepiko.adapters.ble
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,7 +13,8 @@ import org.happycode.karoo.lupinepiko.domain.LupineModel
 
 class DefaultLupineBleGateway(
     initialState: LightState = LightState(),
-    private var commandSender: suspend (ByteArray) -> Unit = {},
+    @Volatile
+    private var commandSender: (suspend (ByteArray) -> Unit)? = null,
 ) : LupineBleGateway {
     private val _state = MutableStateFlow(initialState)
     override val state: StateFlow<LightState> = _state.asStateFlow()
@@ -23,18 +25,18 @@ class DefaultLupineBleGateway(
 
     fun clearCommandSender(expected: suspend (ByteArray) -> Unit) {
         if (commandSender === expected) {
-            commandSender = {}
+            commandSender = null
         }
     }
 
-    override suspend fun applyMode(mode: LightMode): Result<LightState> = runCatching {
+    override suspend fun applyMode(mode: LightMode): Result<LightState> = sendGuarded { sender ->
         val currentTelemetry = _state.value.telemetry
         val payload = LupinePacketCodec.encodeDirectMode(
             mode = mode,
             softwareRevision = currentTelemetry?.softwareRevision ?: 0,
             model = currentTelemetry?.model ?: LupineModel.PIKO_R_2019,
         )
-        commandSender(payload)
+        sender(payload)
         _state.update { current ->
             current.copy(
                 currentMode = mode,
@@ -48,20 +50,33 @@ class DefaultLupineBleGateway(
         _state.value
     }
 
-    override suspend fun sendButtonSwitch(): Result<Unit> = runCatching {
-        commandSender(LupinePacketCodec.encodeUpSideSwitch())
+    override suspend fun sendButtonSwitch(): Result<Unit> = sendGuarded { sender ->
+        sender(LupinePacketCodec.encodeUpSideSwitch())
     }
 
-    override suspend fun sendStepUp(): Result<Unit> = runCatching {
-        commandSender(LupinePacketCodec.encodeUpSideStepUp())
+    override suspend fun sendStepUp(): Result<Unit> = sendGuarded { sender ->
+        sender(LupinePacketCodec.encodeUpSideStepUp())
     }
 
-    override suspend fun sendStepDown(): Result<Unit> = runCatching {
-        commandSender(LupinePacketCodec.encodeUpSideStepDown())
+    override suspend fun sendStepDown(): Result<Unit> = sendGuarded { sender ->
+        sender(LupinePacketCodec.encodeUpSideStepDown())
     }
 
-    override suspend fun pollStatus(): Result<Unit> = runCatching {
-        commandSender(LupinePacketCodec.encodeStatusPoll())
+    override suspend fun pollStatus(): Result<Unit> = sendGuarded { sender ->
+        sender(LupinePacketCodec.encodeStatusPoll())
+    }
+
+    private fun requireConnectedSender(): suspend (ByteArray) -> Unit {
+        check(_state.value.isConnected) { "Lupine lamp is not connected" }
+        return checkNotNull(commandSender) { "BLE command sender is not attached" }
+    }
+
+    private suspend fun <T> sendGuarded(
+        block: suspend (suspend (ByteArray) -> Unit) -> T,
+    ): Result<T> = runCatching {
+        block(requireConnectedSender())
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
     }
 
     override fun onConnectionChanged(isConnected: Boolean) {

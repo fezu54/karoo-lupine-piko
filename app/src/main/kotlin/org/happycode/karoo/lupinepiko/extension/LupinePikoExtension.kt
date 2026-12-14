@@ -21,12 +21,15 @@ import io.hammerhead.karooext.models.Device
 import io.hammerhead.karooext.models.DeviceEvent
 import io.hammerhead.karooext.models.OnConnectionStatus
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.happycode.karoo.lupinepiko.BuildConfig
 import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
@@ -213,8 +216,14 @@ class LupinePikoExtension(
         gateway.setCommandSender(commandSender)
 
         val flowCollectionJob = defaultScope.launch {
+            var statusPollJob: Job? = null
+
             launch {
                 bleManager.connectionState.collect { state ->
+                    if (state != BleConnectionState.CONNECTED) {
+                        statusPollJob?.cancel()
+                        statusPollJob = null
+                    }
                     if (activeConnectionToken === sessionToken) {
                         gateway.onConnectionChanged(state == BleConnectionState.CONNECTED)
                     }
@@ -223,7 +232,11 @@ class LupinePikoExtension(
             }
             launch {
                 bleManager.notificationsEnabled.collect {
-                    gateway.pollStatus()
+                    statusPollJob?.cancel()
+                    statusPollJob = launchStatusPolling(
+                        bleManager = bleManager,
+                        sessionToken = sessionToken,
+                    )
                 }
             }
             launch {
@@ -249,17 +262,37 @@ class LupinePikoExtension(
         bleManager.start()
     }
 
+    private fun CoroutineScope.launchStatusPolling(
+        bleManager: LupineBleManager,
+        sessionToken: Any,
+    ): Job = launch {
+        while (isActive && bleManager.connectionState.value == BleConnectionState.CONNECTED) {
+            if (activeConnectionToken === sessionToken) {
+                gateway.pollStatus().onFailure { error ->
+                    Timber.tag(TAG).w(error, "Status poll failed")
+                }
+            }
+            delay(STATUS_POLL_INTERVAL)
+        }
+    }
+
     override fun onBonusAction(actionId: String) {
         handleAction(actionId)
     }
 
     fun handleAction(actionId: String) {
         defaultScope.launch {
-            when (actionId) {
+            val result = when (actionId) {
                 ACTION_TOGGLE_DIM -> quickDimToggleUseCase()
                 ACTION_CYCLE_MODE -> cycleLightModeUseCase()
                 ACTION_TOGGLE_POWER -> togglePowerUseCase()
-                else -> Timber.tag(TAG).w("Unknown actionId: %s", actionId)
+                else -> {
+                    Timber.tag(TAG).w("Unknown actionId: %s", actionId)
+                    null
+                }
+            }
+            result?.onFailure { error ->
+                Timber.tag(TAG).w(error, "Action failed: %s", actionId)
             }
         }
     }
@@ -275,6 +308,7 @@ class LupinePikoExtension(
         private const val TAG = "PIKO_SCAN"
         private const val UID_PREFIX = "piko-"
         private const val DEFAULT_DISPLAY_NAME = "Lupine Piko"
+        private val STATUS_POLL_INTERVAL = 2.seconds
 
         const val ACTION_TOGGLE_DIM = "action_toggle_dim"
         const val ACTION_CYCLE_MODE = "action_cycle_mode"

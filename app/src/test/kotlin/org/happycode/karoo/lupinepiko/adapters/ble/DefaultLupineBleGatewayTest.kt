@@ -14,6 +14,7 @@ class DefaultLupineBleGatewayTest : ShouldSpec({
             // given
             val sentPayloads = mutableListOf<ByteArray>()
             val gateway = DefaultLupineBleGateway(
+                initialState = LightState(isConnected = true),
                 commandSender = { bytes -> sentPayloads.add(bytes) },
             )
 
@@ -37,7 +38,10 @@ class DefaultLupineBleGatewayTest : ShouldSpec({
 
         should("mark currentMode as OFF when telemetry reports lamp off") {
             // given
-            val gateway = DefaultLupineBleGateway()
+            val gateway = DefaultLupineBleGateway(
+                initialState = LightState(isConnected = true),
+                commandSender = {},
+            )
             gateway.applyMode(LightMode.HIGH)
 
             // when
@@ -66,7 +70,9 @@ class DefaultLupineBleGatewayTest : ShouldSpec({
                 initialState = LightState(
                     currentMode = LightMode.HIGH,
                     previousBrightMode = LightMode.MAX,
+                    isConnected = true,
                 ),
+                commandSender = {},
             )
 
             // when
@@ -83,25 +89,115 @@ class DefaultLupineBleGatewayTest : ShouldSpec({
             val secondSent = mutableListOf<ByteArray>()
             val firstSender: suspend (ByteArray) -> Unit = { firstSent.add(it) }
             val secondSender: suspend (ByteArray) -> Unit = { secondSent.add(it) }
-            val gateway = DefaultLupineBleGateway()
+            val gateway = DefaultLupineBleGateway(initialState = LightState(isConnected = true))
 
             gateway.setCommandSender(firstSender)
             gateway.setCommandSender(secondSender)
 
             // when
             gateway.clearCommandSender(firstSender)
-            gateway.pollStatus()
+            val activePollResult = gateway.pollStatus()
 
             // then
+            activePollResult.isSuccess shouldBe true
             firstSent.size shouldBe 0
             secondSent.size shouldBe 1
 
             // when
             gateway.clearCommandSender(secondSender)
-            gateway.pollStatus()
+            val clearedPollResult = gateway.pollStatus()
 
             // then
+            clearedPollResult.isFailure shouldBe true
             secondSent.size shouldBe 1
+        }
+
+        should("fail commands and keep state unchanged when command sender is missing") {
+            // given
+            val gateway = DefaultLupineBleGateway(
+                initialState = LightState(
+                    currentMode = LightMode.MAX,
+                    isConnected = true,
+                ),
+            )
+
+            // when
+            val applyResult = gateway.applyMode(LightMode.DIMMED)
+            val switchResult = gateway.sendButtonSwitch()
+            val stepUpResult = gateway.sendStepUp()
+            val stepDownResult = gateway.sendStepDown()
+            val pollResult = gateway.pollStatus()
+
+            // then
+            applyResult.isFailure shouldBe true
+            switchResult.isFailure shouldBe true
+            stepUpResult.isFailure shouldBe true
+            stepDownResult.isFailure shouldBe true
+            pollResult.isFailure shouldBe true
+            gateway.state.value.currentMode shouldBe LightMode.MAX
+        }
+
+        should("fail commands and keep state unchanged when lamp is disconnected") {
+            // given
+            val sentPayloads = mutableListOf<ByteArray>()
+            val gateway = DefaultLupineBleGateway(
+                initialState = LightState(
+                    currentMode = LightMode.MAX,
+                    isConnected = false,
+                ),
+                commandSender = { bytes -> sentPayloads.add(bytes) },
+            )
+
+            // when
+            val applyResult = gateway.applyMode(LightMode.DIMMED)
+            val switchResult = gateway.sendButtonSwitch()
+            val stepUpResult = gateway.sendStepUp()
+            val stepDownResult = gateway.sendStepDown()
+            val pollResult = gateway.pollStatus()
+
+            // then
+            applyResult.isFailure shouldBe true
+            switchResult.isFailure shouldBe true
+            stepUpResult.isFailure shouldBe true
+            stepDownResult.isFailure shouldBe true
+            pollResult.isFailure shouldBe true
+            sentPayloads.size shouldBe 0
+            gateway.state.value.currentMode shouldBe LightMode.MAX
+        }
+
+        should("fail and keep state unchanged after command sender is cleared") {
+            // given
+            val sentPayloads = mutableListOf<ByteArray>()
+            val sender: suspend (ByteArray) -> Unit = { bytes -> sentPayloads.add(bytes) }
+            val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.MAX, isConnected = true))
+            gateway.setCommandSender(sender)
+
+            // when
+            gateway.clearCommandSender(sender)
+            val result = gateway.applyMode(LightMode.DIMMED)
+
+            // then
+            result.isFailure shouldBe true
+            sentPayloads.size shouldBe 0
+            gateway.state.value.currentMode shouldBe LightMode.MAX
+        }
+
+        should("keep state unchanged when command sender throws") {
+            // given
+            val gateway = DefaultLupineBleGateway(
+                initialState = LightState(
+                    currentMode = LightMode.MAX,
+                    isConnected = true,
+                ),
+                commandSender = { throw IllegalStateException("GATT write failed") },
+            )
+
+            // when
+            val result = gateway.applyMode(LightMode.DIMMED)
+
+            // then
+            result.isFailure shouldBe true
+            gateway.state.value.currentMode shouldBe LightMode.MAX
         }
     }
 })

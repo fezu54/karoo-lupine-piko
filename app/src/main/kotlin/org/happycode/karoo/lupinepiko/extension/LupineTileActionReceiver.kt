@@ -12,6 +12,7 @@ import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
 import org.happycode.karoo.lupinepiko.application.SetLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.StepBrightnessUseCase
 import org.happycode.karoo.lupinepiko.domain.LightMode
+import timber.log.Timber
 
 class LupineTileActionReceiver(
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
@@ -36,18 +37,22 @@ class LupineTileActionReceiver(
     }
 
     private suspend fun dispatchAction(action: String, modeName: String?) {
-        when (action) {
+        val result = when (action) {
             ACTION_QUICK_DIM_TOGGLE -> quickDimToggleUseCase()
             ACTION_STEP_BRIGHTNESS_UP -> stepBrightnessUseCase(BrightnessStepDirection.UP)
             ACTION_STEP_BRIGHTNESS_DOWN -> stepBrightnessUseCase(BrightnessStepDirection.DOWN)
-            ACTION_SET_LIGHT_MODE -> {
-                val targetMode = modeName?.let { name -> LightMode.entries.firstOrNull { it.name == name } }
-                targetMode?.let { setLightModeUseCase(it) }
-            }
+            ACTION_SET_LIGHT_MODE -> modeName
+                ?.let { name -> LightMode.entries.firstOrNull { it.name == name } }
+                ?.let { setLightModeUseCase(it) }
+            else -> null
+        }
+        result?.onFailure { error ->
+            Timber.tag(TAG).w(error, "Tile action failed: %s", action)
         }
     }
 
     companion object {
+        private const val TAG = "LUPINE_TILE"
         const val ACTION_QUICK_DIM_TOGGLE =
             "org.happycode.karoo.lupinepiko.action.QUICK_DIM_TOGGLE"
         const val ACTION_STEP_BRIGHTNESS_UP =

@@ -16,6 +16,7 @@ import io.hammerhead.karooext.models.DeviceEvent
 import io.hammerhead.karooext.models.OnConnectionStatus
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
@@ -31,6 +32,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
 import org.happycode.karoo.lupinepiko.adapters.ble.LupineBleManager
@@ -53,8 +56,19 @@ class LupinePikoExtensionTest : ShouldSpec({
         bluetoothStateFlow: Flow<Boolean> = flowOf(true),
         scope: CoroutineScope = CoroutineScope(UnconfinedTestDispatcher()),
         bleManagerFactory: (String, CoroutineScope) -> LupineBleManager = { _, _ -> mockk(relaxed = true) },
+        isConnected: Boolean = true,
+        commandSender: (suspend (ByteArray) -> Unit)? = {},
     ): LupinePikoExtension {
-        gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.MAX))
+        gateway = if (commandSender != null) {
+            DefaultLupineBleGateway(
+                initialState = LightState(currentMode = LightMode.MAX, isConnected = isConnected),
+                commandSender = commandSender,
+            )
+        } else {
+            DefaultLupineBleGateway(
+                initialState = LightState(currentMode = LightMode.MAX, isConnected = isConnected),
+            )
+        }
         val configRepo = SharedPrefsLightConfigRepository()
         return LupinePikoExtension(
             defaultScope = scope,
@@ -378,5 +392,184 @@ class LupinePikoExtensionTest : ShouldSpec({
         LupinePikoExtension.extractMacAddress("invalid-uid") shouldBe null
         LupinePikoExtension.isLupineDeviceName("Lupine Piko R") shouldBe true
         LupinePikoExtension.isLupineDeviceName("Garmin Varia") shouldBe false
+    }
+
+    should("poll lamp status immediately and every two seconds while connected") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                isConnected = false,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+            // when
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            advanceTimeBy(2_000L)
+            runCurrent()
+            advanceTimeBy(2_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 3) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+            cancelSlot.captured.invoke()
+        }
+    }
+
+    should("stop polling when disconnected and resume when notifications are re-enabled after reconnect") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                isConnected = false,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            connectionStateFlow.value = BleConnectionState.DISCONNECTED
+            runCurrent()
+            advanceTimeBy(6_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 2) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            advanceTimeBy(2_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 3) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+            cancelSlot.captured.invoke()
+        }
+    }
+
+    should("stop polling when connectDevice is cancelled") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                isConnected = false,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            cancelSlot.captured.invoke()
+            advanceTimeBy(6_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+        }
+    }
+
+    should("continue polling after a transient status poll write failure") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns MutableSharedFlow()
+            }
+            coEvery {
+                bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll())
+            } throws IllegalStateException("Transient GATT error") andThen Unit
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                isConnected = false,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+            // when
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            advanceTimeBy(2_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 2) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+            cancelSlot.captured.invoke()
+        }
+    }
+
+    should("keep light mode unchanged when handleAction runs while disconnected") {
+        // given
+        val disconnectedExtension = createTestExtension(
+            isConnected = false,
+            commandSender = null,
+        )
+
+        // when
+        disconnectedExtension.handleAction(LupinePikoExtension.ACTION_TOGGLE_DIM)
+
+        // then
+        gateway.state.value.currentMode shouldBe LightMode.MAX
     }
 })
