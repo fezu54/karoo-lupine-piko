@@ -43,4 +43,16 @@
     <string name="tile_step_up_symbol">+</string>
     <string name="tile_step_down_cd">Decrease brightness</string>
     <string name="tile_step_up_cd">Increase brightness</string>
+    <string name="data_type_battery_voltage_name">Lupine Battery Voltage</string>
+    <string name="data_type_battery_voltage_description">Lamp battery pack voltage in volts (V)</string>
+    <string name="data_type_consumed_capacity_name">Lupine Consumed Capacity</string>
+    <string name="data_type_consumed_capacity_description">Battery capacity consumed during the session in Ah</string>
+    <string name="data_type_led_power_name">Lupine LED Power</string>
+    <string name="data_type_led_power_description">Estimated lamp LED power output in watts (W)</string>
+    <string name="data_type_lamp_temperature_name">Lupine Lamp Temperature</string>
+    <string name="data_type_lamp_temperature_description">Lamp head temperature in degrees Celsius (°C)</string>
+    <string name="alert_battery_low_title">Lupine Battery Low</string>
+    <string name="alert_battery_low_detail">Lamp battery at %1$.1f V</string>
+    <string name="alert_battery_critical_title">Lupine Battery Critical</string>
+    <string name="alert_battery_critical_detail">Lamp battery at %1$.1f V — recharge soon</string>
 </resources>

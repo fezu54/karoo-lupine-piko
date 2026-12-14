@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import androidx.annotation.RequiresPermission
 import androidx.core.content.getSystemService
+import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.extension.DataTypeImpl
 import io.hammerhead.karooext.extension.KarooExtension
 import io.hammerhead.karooext.internal.Emitter
@@ -25,8 +26,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.happycode.karoo.lupinepiko.BuildConfig
 import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
@@ -35,6 +38,7 @@ import org.happycode.karoo.lupinepiko.adapters.ble.LupinePacketCodec
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
+import org.happycode.karoo.lupinepiko.domain.BatteryAlertMonitor
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
 import timber.log.Timber
 
@@ -53,10 +57,16 @@ class LupinePikoExtension(
     private val quickDimToggleUseCase: QuickDimToggleUseCase = LupineServiceRegistry.quickDimToggle,
     private val cycleLightModeUseCase: CycleLightModeUseCase = LupineServiceRegistry.cycleLightMode,
     private val togglePowerUseCase: TogglePowerUseCase = LupineServiceRegistry.togglePower,
+    private val statusPollIntervalMs: Long = DEFAULT_STATUS_POLL_INTERVAL_MS,
+    private val batteryAlertMonitorFactory: () -> BatteryAlertMonitor = { BatteryAlertMonitor() },
+    private val batteryAlertDispatcher: BatteryAlertDispatcher? = null,
 ) : KarooExtension(extension = EXTENSION_ID, version = BuildConfig.VERSION_NAME) {
 
     @Volatile
     private var activeConnectionToken: Any? = null
+
+    private var karooSystem: KarooSystemService? = null
+    private var defaultAlertDispatcher: BatteryAlertDispatcher? = null
 
     override val types: List<DataTypeImpl> by lazy {
         listOf(
@@ -74,15 +84,58 @@ class LupinePikoExtension(
                 scope = defaultScope,
                 renderer = LupineBrightnessBarRemoteViewsRenderer(),
             ),
+            LupineNumericDataType(
+                extension = extension,
+                typeId = LupineNumericDataType.TYPE_BATTERY_VOLTAGE,
+                gateway = gateway,
+                scope = defaultScope,
+                valueSelector = { it.batteryVoltage },
+            ),
+            LupineNumericDataType(
+                extension = extension,
+                typeId = LupineNumericDataType.TYPE_CONSUMED_CAPACITY,
+                gateway = gateway,
+                scope = defaultScope,
+                valueSelector = { it.consumedAh },
+            ),
+            LupineNumericDataType(
+                extension = extension,
+                typeId = LupineNumericDataType.TYPE_LED_POWER,
+                gateway = gateway,
+                scope = defaultScope,
+                valueSelector = { it.estimatedPowerWatts },
+            ),
+            LupineNumericDataType(
+                extension = extension,
+                typeId = LupineNumericDataType.TYPE_LAMP_TEMPERATURE,
+                gateway = gateway,
+                scope = defaultScope,
+                valueSelector = { telemetry -> telemetry.temperatureCelsius.takeIf { it >= 0.0 } },
+            ),
         )
     }
 
     override fun onCreate() {
         super.onCreate()
         applicationContext?.let { LupineServiceRegistry.initialize(it) }
+        if (batteryAlertDispatcher == null) {
+            val systemService = KarooSystemService(this).also { it.connect {} }
+            karooSystem = systemService
+            defaultAlertDispatcher = KarooBatteryAlertDispatcher(
+                context = this,
+                karooSystem = systemService,
+            )
+        }
         if (Timber.treeCount == 0) {
             Timber.plant(Timber.DebugTree())
         }
+    }
+
+    override fun onDestroy() {
+        defaultAlertDispatcher = null
+        karooSystem?.disconnect()
+        karooSystem = null
+        super.onDestroy()
     }
 
     @RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT])
@@ -212,28 +265,11 @@ class LupinePikoExtension(
         val commandSender: suspend (ByteArray) -> Unit = { payload -> bleManager.writeCommand(payload) }
         gateway.setCommandSender(commandSender)
 
-        val flowCollectionJob = defaultScope.launch {
-            launch {
-                bleManager.connectionState.collect { state ->
-                    if (activeConnectionToken === sessionToken) {
-                        gateway.onConnectionChanged(state == BleConnectionState.CONNECTED)
-                    }
-                    emitter.onNext(OnConnectionStatus(state.toConnectionStatus()))
-                }
-            }
-            launch {
-                bleManager.notificationsEnabled.collect {
-                    gateway.pollStatus()
-                }
-            }
-            launch {
-                bleManager.incomingData.collect { bytes ->
-                    LupinePacketCodec.decodeStatus(bytes)?.let { telemetry ->
-                        gateway.onTelemetryReceived(telemetry)
-                    }
-                }
-            }
-        }
+        val flowCollectionJob = startSessionFlows(
+            bleManager = bleManager,
+            sessionToken = sessionToken,
+            emitter = emitter,
+        )
 
         emitter.setCancellable {
             Timber.tag(TAG).d("connectDevice(): cancelled for uid=%s", uid)
@@ -248,6 +284,58 @@ class LupinePikoExtension(
 
         bleManager.start()
     }
+
+    private fun startSessionFlows(
+        bleManager: LupineBleManager,
+        sessionToken: Any,
+        emitter: Emitter<DeviceEvent>,
+    ): Job {
+        val alertMonitor = batteryAlertMonitorFactory()
+        var pollJob: Job? = null
+
+        return defaultScope.launch {
+            launch {
+                bleManager.connectionState.collect { state ->
+                    if (state != BleConnectionState.CONNECTED) {
+                        pollJob?.cancel()
+                        pollJob = null
+                        alertMonitor.reset()
+                    }
+                    if (activeConnectionToken === sessionToken) {
+                        gateway.onConnectionChanged(state == BleConnectionState.CONNECTED)
+                    }
+                    emitter.onNext(OnConnectionStatus(state.toConnectionStatus()))
+                }
+            }
+            launch {
+                bleManager.notificationsEnabled.collect {
+                    pollJob?.cancel()
+                    pollJob = launch {
+                        while (isActive) {
+                            gateway.pollStatus()
+                            if (statusPollIntervalMs <= 0L) break
+                            delay(statusPollIntervalMs)
+                        }
+                    }
+                }
+            }
+            launch {
+                bleManager.incomingData.collect { bytes ->
+                    LupinePacketCodec.decodeStatus(bytes)?.let { telemetry ->
+                        if (activeConnectionToken === sessionToken) {
+                            gateway.onTelemetryReceived(telemetry)
+                            alertMonitor.evaluate(telemetry.batteryVoltage)?.let { level ->
+                                activeAlertDispatcher()?.dispatch(level, telemetry.batteryVoltage)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun activeAlertDispatcher(): BatteryAlertDispatcher? =
+        batteryAlertDispatcher ?: defaultAlertDispatcher
 
     override fun onBonusAction(actionId: String) {
         handleAction(actionId)
@@ -279,6 +367,7 @@ class LupinePikoExtension(
         const val ACTION_TOGGLE_DIM = "action_toggle_dim"
         const val ACTION_CYCLE_MODE = "action_cycle_mode"
         const val ACTION_TOGGLE_POWER = "action_toggle_power"
+        const val DEFAULT_STATUS_POLL_INTERVAL_MS = 3_000L
 
         fun isLupineDeviceName(name: String): Boolean =
             name.contains(other = "Lupine", ignoreCase = true) ||

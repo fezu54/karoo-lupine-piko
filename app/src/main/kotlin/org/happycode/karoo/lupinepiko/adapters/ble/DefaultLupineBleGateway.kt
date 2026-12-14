@@ -66,7 +66,10 @@ class DefaultLupineBleGateway(
 
     override fun onConnectionChanged(isConnected: Boolean) {
         _state.update { current ->
-            current.copy(isConnected = isConnected)
+            current.copy(
+                isConnected = isConnected,
+                telemetry = if (isConnected) current.telemetry else null,
+            )
         }
     }
 

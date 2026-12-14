@@ -19,4 +19,32 @@
         icon="@drawable/ic_brightness_bar"
         typeId="lupine-brightness-bar" />
 
+    <DataType
+        description="@string/data_type_battery_voltage_description"
+        displayName="@string/data_type_battery_voltage_name"
+        graphical="false"
+        icon="@drawable/ic_battery_voltage"
+        typeId="lupine-battery-voltage" />
+
+    <DataType
+        description="@string/data_type_consumed_capacity_description"
+        displayName="@string/data_type_consumed_capacity_name"
+        graphical="false"
+        icon="@drawable/ic_battery_capacity"
+        typeId="lupine-consumed-capacity" />
+
+    <DataType
+        description="@string/data_type_led_power_description"
+        displayName="@string/data_type_led_power_name"
+        graphical="false"
+        icon="@drawable/ic_led_power"
+        typeId="lupine-led-power" />
+
+    <DataType
+        description="@string/data_type_lamp_temperature_description"
+        displayName="@string/data_type_lamp_temperature_name"
+        graphical="false"
+        icon="@drawable/ic_lamp_temp"
+        typeId="lupine-lamp-temperature" />
+
 </ExtensionInfo>

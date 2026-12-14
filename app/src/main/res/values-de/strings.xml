@@ -43,4 +43,16 @@
     <string name="tile_step_up_symbol">+</string>
     <string name="tile_step_down_cd">Helligkeit verringern</string>
     <string name="tile_step_up_cd">Helligkeit erhöhen</string>
+    <string name="data_type_battery_voltage_name">Lupine Akkuspannung</string>
+    <string name="data_type_battery_voltage_description">Akkuspannung der Lampe in Volt (V)</string>
+    <string name="data_type_consumed_capacity_name">Lupine Verbrauchte Kapazität</string>
+    <string name="data_type_consumed_capacity_description">Während der Fahrt verbrauchte Akkukapazität in Ah</string>
+    <string name="data_type_led_power_name">Lupine LED-Leistung</string>
+    <string name="data_type_led_power_description">Geschätzte LED-Leistung der Lampe in Watt (W)</string>
+    <string name="data_type_lamp_temperature_name">Lupine Lampentemperatur</string>
+    <string name="data_type_lamp_temperature_description">Temperatur des Lampenkopfs in Grad Celsius (°C)</string>
+    <string name="alert_battery_low_title">Lupine Akku niedrig</string>
+    <string name="alert_battery_low_detail">Lampenakku bei %1$.1f V</string>
+    <string name="alert_battery_critical_title">Lupine Akku kritisch</string>
+    <string name="alert_battery_critical_detail">Lampenakku bei %1$.1f V — bald laden</string>
 </resources>
