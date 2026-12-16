@@ -1,6 +1,7 @@
 package org.happycode.karoo.lupinepiko.application
 
 import kotlinx.coroutines.flow.StateFlow
+import org.happycode.karoo.lupinepiko.domain.AutoDimDelay
 import org.happycode.karoo.lupinepiko.domain.BatteryCapacity
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
@@ -17,4 +18,8 @@ interface LightConfigRepository {
     fun toggleCycleMode(mode: LightMode)
 
     fun updateBatteryCapacity(capacity: BatteryCapacity)
+
+    fun updateAutoDimEnabled(enabled: Boolean)
+
+    fun updateAutoDimDelay(delay: AutoDimDelay)
 }

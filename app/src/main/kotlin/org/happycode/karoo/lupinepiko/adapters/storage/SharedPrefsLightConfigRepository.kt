@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.happycode.karoo.lupinepiko.application.LightConfigRepository
+import org.happycode.karoo.lupinepiko.domain.AutoDimDelay
 import org.happycode.karoo.lupinepiko.domain.BatteryCapacity
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
@@ -61,6 +62,18 @@ class SharedPrefsLightConfigRepository(
         }
     }
 
+    override fun updateAutoDimEnabled(enabled: Boolean) {
+        _config.update { current ->
+            current.copy(autoDimEnabled = enabled).also { saveToPrefs(it) }
+        }
+    }
+
+    override fun updateAutoDimDelay(delay: AutoDimDelay) {
+        _config.update { current ->
+            current.copy(autoDimDelay = delay).also { saveToPrefs(it) }
+        }
+    }
+
     private fun loadFromPrefs(fallback: QuickDimConfig): QuickDimConfig =
         preferences?.let { prefs ->
             val highBeam = prefs.getString(KEY_HIGH_BEAM_MODE, null)
@@ -80,11 +93,17 @@ class SharedPrefsLightConfigRepository(
             val batteryCapacity = prefs.getString(KEY_BATTERY_CAPACITY, null)
                 ?.let { parseBatteryCapacity(it) }
                 ?: fallback.batteryCapacity
+            val autoDimEnabled = prefs.getBoolean(KEY_AUTO_DIM_ENABLED, fallback.autoDimEnabled)
+            val autoDimDelay = prefs.getString(KEY_AUTO_DIM_DELAY, null)
+                ?.let { parseAutoDimDelay(it) }
+                ?: fallback.autoDimDelay
             QuickDimConfig(
                 highBeamMode = highBeam,
                 dimmedMode = dimmed,
                 cycleModes,
                 batteryCapacity,
+                autoDimEnabled,
+                autoDimDelay,
             )
         } ?: fallback
 
@@ -94,6 +113,8 @@ class SharedPrefsLightConfigRepository(
             putString(KEY_DIMMED_MODE, config.dimmedMode.name)
             putString(KEY_CYCLE_MODES, config.cycleModes.joinToString(",") { it.name })
             putString(KEY_BATTERY_CAPACITY, config.batteryCapacity.name)
+            putBoolean(KEY_AUTO_DIM_ENABLED, config.autoDimEnabled)
+            putString(KEY_AUTO_DIM_DELAY, config.autoDimDelay.name)
         }
     }
 
@@ -103,11 +124,16 @@ class SharedPrefsLightConfigRepository(
     private fun parseBatteryCapacity(name: String): BatteryCapacity? =
         BatteryCapacity.entries.firstOrNull { it.name == name }
 
+    private fun parseAutoDimDelay(name: String): AutoDimDelay? =
+        AutoDimDelay.entries.firstOrNull { it.name == name }
+
     companion object {
         const val PREFS_NAME = "lupine_piko_prefs"
         const val KEY_HIGH_BEAM_MODE = "pref_high_beam_mode"
         const val KEY_DIMMED_MODE = "pref_dimmed_mode"
         const val KEY_CYCLE_MODES = "pref_enabled_cycle_modes"
         const val KEY_BATTERY_CAPACITY = "pref_battery_capacity"
+        const val KEY_AUTO_DIM_ENABLED = "pref_auto_dim_enabled"
+        const val KEY_AUTO_DIM_DELAY = "pref_auto_dim_delay"
     }
 }

@@ -25,6 +25,13 @@
     <string name="setting_dimmed_preset">Dimmed Preset (Oncoming)</string>
     <string name="setting_cycle_modes">Cycle Modes</string>
     <string name="setting_battery_capacity">Battery Pack Capacity</string>
+    <string name="setting_auto_dim_stopped">Auto-Dim When Stopped</string>
+    <string name="setting_auto_dim_stopped_summary">Dim lamp automatically when stationary or ride is paused</string>
+    <string name="setting_auto_dim_delay">Stationary Timeout</string>
+    <string name="auto_dim_delay_5s">5 seconds</string>
+    <string name="auto_dim_delay_10s">10 seconds</string>
+    <string name="auto_dim_delay_15s">15 seconds</string>
+    <string name="auto_dim_delay_30s">30 seconds</string>
     <string name="battery_capacity_2_0_ah">2.0 Ah (14 Wh)</string>
     <string name="battery_capacity_3_5_ah">3.5 Ah SmartCore (25 Wh)</string>
     <string name="battery_capacity_5_0_ah">5.0 Ah (36 Wh)</string>

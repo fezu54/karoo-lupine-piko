@@ -3,6 +3,7 @@ package org.happycode.karoo.lupinepiko.ui.main
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
 import org.happycode.karoo.lupinepiko.R
+import org.happycode.karoo.lupinepiko.domain.AutoDimDelay
 import org.happycode.karoo.lupinepiko.domain.BatteryCapacity
 import org.happycode.karoo.lupinepiko.domain.LightMode
 
@@ -24,6 +25,13 @@ class MainScreenLabelTest : ShouldSpec({
             BatteryCapacity.AH_3_5.labelResId() shouldBe R.string.battery_capacity_3_5_ah
             BatteryCapacity.AH_5_0.labelResId() shouldBe R.string.battery_capacity_5_0_ah
             BatteryCapacity.AH_6_9.labelResId() shouldBe R.string.battery_capacity_6_9_ah
+        }
+
+        should("map every AutoDimDelay to its localized string resource when queried") {
+            AutoDimDelay.SECONDS_5.labelResId() shouldBe R.string.auto_dim_delay_5s
+            AutoDimDelay.SECONDS_10.labelResId() shouldBe R.string.auto_dim_delay_10s
+            AutoDimDelay.SECONDS_15.labelResId() shouldBe R.string.auto_dim_delay_15s
+            AutoDimDelay.SECONDS_30.labelResId() shouldBe R.string.auto_dim_delay_30s
         }
     }
 })

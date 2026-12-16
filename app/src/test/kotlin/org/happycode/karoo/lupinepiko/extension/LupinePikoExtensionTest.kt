@@ -7,6 +7,7 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.Context
 import android.content.pm.PackageManager
 import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.internal.Emitter
@@ -53,6 +54,8 @@ import org.happycode.karoo.lupinepiko.domain.BatteryAlertLevel
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.LightState
+import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
+import org.happycode.karoo.lupinepiko.domain.RideStatus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LupinePikoExtensionTest : ShouldSpec({
@@ -69,6 +72,8 @@ class LupinePikoExtensionTest : ShouldSpec({
         batteryAlertDispatcher: BatteryAlertDispatcher = BatteryAlertDispatcher { _, _ -> },
         isConnected: Boolean = true,
         commandSender: (suspend (ByteArray) -> Unit)? = {},
+        configRepo: SharedPrefsLightConfigRepository = SharedPrefsLightConfigRepository(),
+        rideMotionProviderFactory: (Context) -> KarooRideMotionProvider = { mockk(relaxed = true) },
     ): LupinePikoExtension {
         gateway = if (commandSender != null) {
             DefaultLupineBleGateway(
@@ -80,7 +85,6 @@ class LupinePikoExtensionTest : ShouldSpec({
                 initialState = LightState(currentMode = LightMode.MAX, isConnected = isConnected),
             )
         }
-        val configRepo = SharedPrefsLightConfigRepository()
         return LupinePikoExtension(
             defaultScope = scope,
             scanSettingsFactory = { mockk(relaxed = true) },
@@ -93,6 +97,8 @@ class LupinePikoExtensionTest : ShouldSpec({
             statusPollIntervalMs = statusPollIntervalMs,
             telemetryTimeoutMs = telemetryTimeoutMs,
             batteryAlertDispatcher = batteryAlertDispatcher,
+            configRepository = configRepo,
+            rideMotionProviderFactory = rideMotionProviderFactory,
         )
     }
 
@@ -871,5 +877,73 @@ class LupinePikoExtensionTest : ShouldSpec({
 
         // then
         gateway.state.value.currentMode shouldBe LightMode.MAX
+    }
+
+    should("start and stop ride motion provider reactively when auto dim preference toggles") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val configRepo = SharedPrefsLightConfigRepository(
+                initialConfig = QuickDimConfig(autoDimEnabled = false),
+            )
+            val motionProvider = mockk<KarooRideMotionProvider>(relaxed = true) {
+                every { rideStatus } returns MutableStateFlow(RideStatus.IDLE)
+                every { speedKmh } returns MutableStateFlow(null)
+            }
+            val spyExtension = spyk(
+                createTestExtension(
+                    scope = backgroundScope,
+                    configRepo = configRepo,
+                    rideMotionProviderFactory = { motionProvider },
+                ),
+            )
+            every { spyExtension.applicationContext } returns null
+
+            // when
+            spyExtension.onCreate()
+
+            // then
+            verify(exactly = 0) { motionProvider.start() }
+
+            // when
+            configRepo.updateAutoDimEnabled(true)
+
+            // then
+            verify(exactly = 1) { motionProvider.start() }
+
+            // when
+            configRepo.updateAutoDimEnabled(false)
+
+            // then
+            verify(exactly = 1) { motionProvider.stop() }
+        }
+    }
+
+    should("stop ride motion provider when extension is destroyed") {
+        // given
+        val lifecycleScope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+        val configRepo = SharedPrefsLightConfigRepository(
+            initialConfig = QuickDimConfig(autoDimEnabled = true),
+        )
+        val motionProvider = mockk<KarooRideMotionProvider>(relaxed = true) {
+            every { rideStatus } returns MutableStateFlow(RideStatus.IDLE)
+            every { speedKmh } returns MutableStateFlow(null)
+        }
+        val spyExtension = spyk(
+            createTestExtension(
+                scope = lifecycleScope,
+                configRepo = configRepo,
+                rideMotionProviderFactory = { motionProvider },
+            ),
+        )
+        every { spyExtension.applicationContext } returns null
+
+        // when
+        spyExtension.onCreate()
+        spyExtension.onDestroy()
+
+        // then
+        verify(exactly = 1) { motionProvider.start() }
+        verify(exactly = 1) { motionProvider.stop() }
+        lifecycleScope.isActive shouldBe false
     }
 })

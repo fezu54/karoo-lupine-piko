@@ -5,6 +5,8 @@ data class QuickDimConfig(
     val dimmedMode: LightMode = LightMode.DIMMED,
     val cycleModes: List<LightMode> = LightMode.defaultCycleModes,
     val batteryCapacity: BatteryCapacity = BatteryCapacity.DEFAULT,
+    val autoDimEnabled: Boolean = false,
+    val autoDimDelay: AutoDimDelay = AutoDimDelay.DEFAULT,
 ) {
     fun withToggledCycleMode(mode: LightMode): QuickDimConfig = when {
         mode == LightMode.OFF -> this

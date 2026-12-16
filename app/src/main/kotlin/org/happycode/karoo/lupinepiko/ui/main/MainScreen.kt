@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -44,6 +45,7 @@ import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.models.SavedDevices
 import kotlinx.coroutines.launch
 import org.happycode.karoo.lupinepiko.R
+import org.happycode.karoo.lupinepiko.domain.AutoDimDelay
 import org.happycode.karoo.lupinepiko.domain.BatteryCapacity
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.LightState
@@ -99,6 +101,8 @@ fun MainScreen() {
         onSelectDimmedPreset = LupineServiceRegistry.configRepository::updateDimmedMode,
         onToggleCycleMode = LupineServiceRegistry.configRepository::toggleCycleMode,
         onSelectBatteryCapacity = LupineServiceRegistry.configRepository::updateBatteryCapacity,
+        onAutoDimEnabledChanged = LupineServiceRegistry.configRepository::updateAutoDimEnabled,
+        onSelectAutoDimDelay = LupineServiceRegistry.configRepository::updateAutoDimDelay,
     )
 }
 
@@ -116,6 +120,8 @@ fun MainScreenContent(
     onSelectDimmedPreset: (LightMode) -> Unit = {},
     onToggleCycleMode: (LightMode) -> Unit = {},
     onSelectBatteryCapacity: (BatteryCapacity) -> Unit = {},
+    onAutoDimEnabledChanged: (Boolean) -> Unit = {},
+    onSelectAutoDimDelay: (AutoDimDelay) -> Unit = {},
 ) {
     Scaffold { innerPadding ->
         Column(
@@ -148,6 +154,8 @@ fun MainScreenContent(
                 onSelectDimmedPreset,
                 onToggleCycleMode,
                 onSelectBatteryCapacity,
+                onAutoDimEnabledChanged,
+                onSelectAutoDimDelay,
             )
 
             ModeSelectionSection(
@@ -274,6 +282,8 @@ private fun PresetSettingsCard(
     onSelectDimmedPreset: (LightMode) -> Unit,
     onToggleCycleMode: (LightMode) -> Unit,
     onSelectBatteryCapacity: (BatteryCapacity) -> Unit,
+    onAutoDimEnabledChanged: (Boolean) -> Unit,
+    onSelectAutoDimDelay: (AutoDimDelay) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -314,11 +324,76 @@ private fun PresetSettingsCard(
                 onOptionSelected = onSelectBatteryCapacity,
             )
 
+            AutoDimSettingsSection(
+                config.autoDimEnabled,
+                config.autoDimDelay,
+                onAutoDimEnabledChanged,
+                onSelectAutoDimDelay,
+            )
+
             CycleModeChecklist(
                 selectedModes = config.cycleModes,
                 onToggleCycleMode,
             )
         }
+    }
+}
+
+@Composable
+private fun AutoDimSettingsSection(
+    autoDimEnabled: Boolean,
+    autoDimDelay: AutoDimDelay,
+    onAutoDimEnabledChanged: (Boolean) -> Unit,
+    onSelectAutoDimDelay: (AutoDimDelay) -> Unit,
+) {
+    AutoDimToggleRow(
+        autoDimEnabled,
+        onToggle = { onAutoDimEnabledChanged(!autoDimEnabled) },
+    )
+
+    if (autoDimEnabled) {
+        PresetDropdown(
+            label = stringResource(R.string.setting_auto_dim_delay),
+            selectedLabel = stringResource(autoDimDelay.labelResId()),
+            options = AutoDimDelay.entries,
+            optionLabel = { stringResource(it.labelResId()) },
+            onOptionSelected = onSelectAutoDimDelay,
+        )
+    }
+}
+
+@Composable
+private fun AutoDimToggleRow(
+    autoDimEnabled: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onToggle),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.setting_auto_dim_stopped),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = stringResource(R.string.setting_auto_dim_stopped_summary),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = autoDimEnabled,
+            onCheckedChange = null,
+        )
     }
 }
 
@@ -451,4 +526,12 @@ fun BatteryCapacity.labelResId(): Int = when (this) {
     BatteryCapacity.AH_3_5 -> R.string.battery_capacity_3_5_ah
     BatteryCapacity.AH_5_0 -> R.string.battery_capacity_5_0_ah
     BatteryCapacity.AH_6_9 -> R.string.battery_capacity_6_9_ah
+}
+
+@StringRes
+fun AutoDimDelay.labelResId(): Int = when (this) {
+    AutoDimDelay.SECONDS_5 -> R.string.auto_dim_delay_5s
+    AutoDimDelay.SECONDS_10 -> R.string.auto_dim_delay_10s
+    AutoDimDelay.SECONDS_15 -> R.string.auto_dim_delay_15s
+    AutoDimDelay.SECONDS_30 -> R.string.auto_dim_delay_30s
 }

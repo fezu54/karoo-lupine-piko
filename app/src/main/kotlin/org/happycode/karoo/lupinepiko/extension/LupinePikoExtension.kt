@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import androidx.annotation.RequiresPermission
 import androidx.core.content.getSystemService
+import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.extension.DataTypeImpl
 import io.hammerhead.karooext.extension.KarooExtension
 import io.hammerhead.karooext.internal.Emitter
@@ -29,14 +30,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.happycode.karoo.lupinepiko.BuildConfig
 import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
 import org.happycode.karoo.lupinepiko.adapters.ble.LupineBleManager
 import org.happycode.karoo.lupinepiko.adapters.ble.LupinePacketCodec
+import org.happycode.karoo.lupinepiko.application.AutoDimController
 import org.happycode.karoo.lupinepiko.application.BatteryAlertDispatcher
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
+import org.happycode.karoo.lupinepiko.application.LightConfigRepository
 import org.happycode.karoo.lupinepiko.application.MonitorBatteryAlertsUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
@@ -62,10 +66,17 @@ class LupinePikoExtension(
     private val statusPollIntervalMs: Long = DEFAULT_STATUS_POLL_INTERVAL_MS,
     private val telemetryTimeoutMs: Long = DEFAULT_TELEMETRY_TIMEOUT_MS,
     private val batteryAlertDispatcher: BatteryAlertDispatcher = KarooBatteryAlertDispatcher(),
+    private val configRepository: LightConfigRepository = LupineServiceRegistry.configRepository,
+    private val rideMotionProviderFactory: (Context) -> KarooRideMotionProvider = { context ->
+        KarooRideMotionProvider(KarooSystemService(context))
+    },
 ) : KarooExtension(extension = EXTENSION_ID, version = BuildConfig.VERSION_NAME) {
 
     @Volatile
     private var activeConnectionToken: Any? = null
+    private var autoDimObserverJob: Job? = null
+    private var autoDimJob: Job? = null
+    private var rideMotionProvider: KarooRideMotionProvider? = null
 
     override val types: List<DataTypeImpl> by lazy {
         listOf(
@@ -125,12 +136,47 @@ class LupinePikoExtension(
         if (Timber.treeCount == 0) {
             Timber.plant(Timber.DebugTree())
         }
+        startAutoDimObserver()
     }
 
     override fun onDestroy() {
+        autoDimObserverJob?.cancel()
+        autoDimObserverJob = null
+        stopAutoDim()
         (batteryAlertDispatcher as? KarooBatteryAlertDispatcher)?.disconnect()
         defaultScope.cancel()
         super.onDestroy()
+    }
+
+    private fun startAutoDimObserver() {
+        autoDimObserverJob?.cancel()
+        autoDimObserverJob = defaultScope.launch {
+            configRepository.config
+                .map { it.autoDimEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    if (enabled) startAutoDim() else stopAutoDim()
+                }
+        }
+    }
+
+    private fun startAutoDim() {
+        val provider = rideMotionProvider
+            ?: rideMotionProviderFactory(applicationContext ?: this).also { rideMotionProvider = it }
+        provider.start()
+        if (autoDimJob?.isActive != true) {
+            autoDimJob = AutoDimController(
+                gateway,
+                configRepository,
+                rideMotionProvider = provider,
+            ).start(defaultScope)
+        }
+    }
+
+    private fun stopAutoDim() {
+        autoDimJob?.cancel()
+        autoDimJob = null
+        rideMotionProvider?.stop()
     }
 
     @RequiresPermission(allOf = [Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT])
