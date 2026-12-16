@@ -39,6 +39,7 @@ class LupineGraphicalDataTypeTest : ShouldSpec({
         // given
         val gateway = DefaultLupineBleGateway(
             initialState = LightState(currentMode = LightMode.MAX, isConnected = true),
+            commandSender = {},
         )
         val renderedModes = mutableListOf<LightMode>()
         val remoteViews = mockk<RemoteViews>(relaxed = true)
@@ -76,6 +77,7 @@ class LupineGraphicalDataTypeTest : ShouldSpec({
         val testScope = TestScope(testDispatcher)
         val gateway = DefaultLupineBleGateway(
             initialState = LightState(currentMode = LightMode.MAX, isConnected = true),
+            commandSender = {},
         )
         val renderedModes = mutableListOf<LightMode>()
         val remoteViews = mockk<RemoteViews>(relaxed = true)
@@ -119,7 +121,10 @@ class LupineGraphicalDataTypeTest : ShouldSpec({
 
     should("emit Searching when disconnected and Streaming wattage when connected") {
         // given
-        val gateway = DefaultLupineBleGateway(initialState = LightState(isConnected = false))
+        val gateway = DefaultLupineBleGateway(
+            initialState = LightState(isConnected = false),
+            commandSender = {},
+        )
         val dataType = LupineGraphicalDataType(
             extension = LupinePikoExtension.EXTENSION_ID,
             typeId = LupineGraphicalDataType.TYPE_LIGHT_CONTROL,

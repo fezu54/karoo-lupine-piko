@@ -10,9 +10,14 @@ import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
 
 class StepBrightnessUseCaseTest : ShouldSpec({
 
+    fun connectedGateway(initialState: LightState) = DefaultLupineBleGateway(
+        initialState = initialState.copy(isConnected = true),
+        commandSender = {},
+    )
+
     should("step up through brightness modes and clamp at max") {
         // given
-        val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.OFF))
+        val gateway = connectedGateway(LightState(currentMode = LightMode.OFF))
         val configRepo = SharedPrefsLightConfigRepository(
             initialConfig = QuickDimConfig(
                 cycleModes = listOf(LightMode.DIMMED, LightMode.LOW, LightMode.MEDIUM, LightMode.HIGH, LightMode.MAX),
@@ -31,7 +36,7 @@ class StepBrightnessUseCaseTest : ShouldSpec({
 
     should("step down through brightness modes and clamp at dimmed") {
         // given
-        val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.MAX))
+        val gateway = connectedGateway(LightState(currentMode = LightMode.MAX))
         val configRepo = SharedPrefsLightConfigRepository()
         val stepBrightness = StepBrightnessUseCase(gateway = gateway, configRepository = configRepo)
 
@@ -47,7 +52,7 @@ class StepBrightnessUseCaseTest : ShouldSpec({
         // given
         val sentPayloads = mutableListOf<ByteArray>()
         val gateway = DefaultLupineBleGateway(
-            initialState = LightState(currentMode = LightMode.OFF),
+            initialState = LightState(currentMode = LightMode.OFF, isConnected = true),
             commandSender = { sentPayloads.add(it) },
         )
         val stepBrightness = StepBrightnessUseCase(

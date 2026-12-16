@@ -10,11 +10,16 @@ import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
 
 class LightModeControlUseCasesTest : ShouldSpec({
 
+    fun connectedGateway(initialState: LightState = LightState()) = DefaultLupineBleGateway(
+        initialState = initialState.copy(isConnected = true),
+        commandSender = {},
+    )
+
     context("QuickDimToggleUseCase") {
         should("switch immediately from bright mode to dimmed mode and remember previous bright mode") {
             // given
-            val gateway = DefaultLupineBleGateway(
-                initialState = LightState(
+            val gateway = connectedGateway(
+                LightState(
                     currentMode = LightMode.HIGH,
                     previousBrightMode = LightMode.MAX,
                 ),
@@ -32,8 +37,8 @@ class LightModeControlUseCasesTest : ShouldSpec({
 
         should("restore previous bright mode when toggling while already dimmed") {
             // given
-            val gateway = DefaultLupineBleGateway(
-                initialState = LightState(
+            val gateway = connectedGateway(
+                LightState(
                     currentMode = LightMode.DIMMED,
                     previousBrightMode = LightMode.MEDIUM,
                 ),
@@ -51,9 +56,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
 
         should("turn on to configured high beam mode when toggling from OFF") {
             // given
-            val gateway = DefaultLupineBleGateway(
-                initialState = LightState(currentMode = LightMode.OFF),
-            )
+            val gateway = connectedGateway(LightState(currentMode = LightMode.OFF))
             val configRepo = SharedPrefsLightConfigRepository(
                 initialConfig = QuickDimConfig(highBeamMode = LightMode.MAX),
             )
@@ -68,9 +71,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
 
         should("reflect updated high-beam and dimmed presets immediately when toggled") {
             // given
-            val gateway = DefaultLupineBleGateway(
-                initialState = LightState(currentMode = LightMode.OFF),
-            )
+            val gateway = connectedGateway(LightState(currentMode = LightMode.OFF))
             val configRepo = SharedPrefsLightConfigRepository()
             val quickDimToggle = QuickDimToggleUseCase(gateway, configRepository = configRepo)
 
@@ -89,9 +90,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
 
         should("restore to configured high-beam preset when turning on from dimmed without prior bright mode") {
             // given
-            val gateway = DefaultLupineBleGateway(
-                initialState = LightState(currentMode = LightMode.DIMMED),
-            )
+            val gateway = connectedGateway(LightState(currentMode = LightMode.DIMMED))
             val configRepo = SharedPrefsLightConfigRepository()
             configRepo.updateHighBeamMode(LightMode.MEDIUM)
             val quickDimToggle = QuickDimToggleUseCase(gateway, configRepository = configRepo)
@@ -107,7 +106,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
     context("CycleLightModeUseCase") {
         should("cycle sequentially through configured modes and wrap around") {
             // given
-            val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.OFF))
+            val gateway = connectedGateway(LightState(currentMode = LightMode.OFF))
             val configRepo = SharedPrefsLightConfigRepository(
                 initialConfig = QuickDimConfig(
                     cycleModes = listOf(LightMode.DIMMED, LightMode.MEDIUM, LightMode.MAX),
@@ -124,7 +123,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
 
         should("reflect toggled cycle modes immediately when cycling") {
             // given
-            val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.OFF))
+            val gateway = connectedGateway(LightState(currentMode = LightMode.OFF))
             val configRepo = SharedPrefsLightConfigRepository()
             configRepo.updateCycleModes(listOf(LightMode.DIFFUSE, LightMode.HIGH))
             configRepo.toggleCycleMode(LightMode.MAX)
@@ -141,7 +140,7 @@ class LightModeControlUseCasesTest : ShouldSpec({
     context("SetLightModeUseCase and TogglePowerUseCase") {
         should("set explicit light mode and toggle power off and back to previous bright mode") {
             // given
-            val gateway = DefaultLupineBleGateway()
+            val gateway = connectedGateway()
             val configRepo = SharedPrefsLightConfigRepository()
             val setMode = SetLightModeUseCase(gateway)
             val togglePower = TogglePowerUseCase(gateway = gateway, configRepository = configRepo)

@@ -306,7 +306,10 @@ class LupinePikoExtension(
             launch {
                 bleManager.notificationsEnabled.collect {
                     pollJob?.cancel()
-                    pollJob = launchStatusPolling()
+                    pollJob = launchStatusPolling(
+                        bleManager = bleManager,
+                        sessionToken = sessionToken,
+                    )
                 }
             }
             launch {
@@ -324,9 +327,16 @@ class LupinePikoExtension(
         }
     }
 
-    private fun CoroutineScope.launchStatusPolling(): Job = launch {
-        while (isActive) {
-            gateway.pollStatus()
+    private fun CoroutineScope.launchStatusPolling(
+        bleManager: LupineBleManager,
+        sessionToken: Any,
+    ): Job = launch {
+        while (isActive && bleManager.connectionState.value == BleConnectionState.CONNECTED) {
+            if (activeConnectionToken === sessionToken) {
+                gateway.pollStatus().onFailure { error ->
+                    Timber.tag(TAG).w(error, "Status poll failed")
+                }
+            }
             if (statusPollIntervalMs <= 0L) break
             delay(statusPollIntervalMs)
         }
@@ -341,18 +351,23 @@ class LupinePikoExtension(
                 }
             }
         }
-
     override fun onBonusAction(actionId: String) {
         handleAction(actionId)
     }
 
     fun handleAction(actionId: String) {
         defaultScope.launch {
-            when (actionId) {
+            val result = when (actionId) {
                 ACTION_TOGGLE_DIM -> quickDimToggleUseCase()
                 ACTION_CYCLE_MODE -> cycleLightModeUseCase()
                 ACTION_TOGGLE_POWER -> togglePowerUseCase()
-                else -> Timber.tag(TAG).w("Unknown actionId: %s", actionId)
+                else -> {
+                    Timber.tag(TAG).w("Unknown actionId: %s", actionId)
+                    null
+                }
+            }
+            result?.onFailure { error ->
+                Timber.tag(TAG).w(error, "Action failed: %s", actionId)
             }
         }
     }
@@ -372,7 +387,7 @@ class LupinePikoExtension(
         const val ACTION_TOGGLE_DIM = "action_toggle_dim"
         const val ACTION_CYCLE_MODE = "action_cycle_mode"
         const val ACTION_TOGGLE_POWER = "action_toggle_power"
-        const val DEFAULT_STATUS_POLL_INTERVAL_MS = 3_000L
+        const val DEFAULT_STATUS_POLL_INTERVAL_MS = 2_000L
         const val DEFAULT_TELEMETRY_TIMEOUT_MS = 10_000L
 
         fun isLupineDeviceName(name: String): Boolean =

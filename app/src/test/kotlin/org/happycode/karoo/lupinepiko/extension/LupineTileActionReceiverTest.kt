@@ -20,8 +20,15 @@ import org.happycode.karoo.lupinepiko.domain.LightState
 @OptIn(ExperimentalCoroutinesApi::class)
 class LupineTileActionReceiverTest : ShouldSpec({
 
-    fun createReceiver(initialMode: LightMode): Pair<LupineTileActionReceiver, DefaultLupineBleGateway> {
-        val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = initialMode))
+    fun createReceiver(
+        initialMode: LightMode,
+        isConnected: Boolean = true,
+        commandSender: suspend (ByteArray) -> Unit = {},
+    ): Pair<LupineTileActionReceiver, DefaultLupineBleGateway> {
+        val gateway = DefaultLupineBleGateway(
+            initialState = LightState(currentMode = initialMode, isConnected = isConnected),
+            commandSender = commandSender,
+        )
         val configRepo = SharedPrefsLightConfigRepository()
         val receiver = LupineTileActionReceiver(
             scope = CoroutineScope(UnconfinedTestDispatcher()),
@@ -91,6 +98,43 @@ class LupineTileActionReceiverTest : ShouldSpec({
         val intent = mockk<Intent> {
             every { action } returns "com.example.UNKNOWN_ACTION"
             every { getStringExtra(any()) } returns null
+        }
+
+        // when
+        receiver.onReceive(mockk(relaxed = true), intent)
+
+        // then
+        gateway.state.value.currentMode shouldBe LightMode.MAX
+    }
+
+    should("keep mode unchanged without throwing when gateway rejects command while disconnected") {
+        // given
+        val (receiver, gateway) = createReceiver(
+            initialMode = LightMode.MAX,
+            isConnected = false,
+        )
+        val intent = mockk<Intent> {
+            every { action } returns LupineTileActionReceiver.ACTION_QUICK_DIM_TOGGLE
+            every { getStringExtra(LupineTileActionReceiver.EXTRA_LIGHT_MODE) } returns null
+        }
+
+        // when
+        receiver.onReceive(mockk(relaxed = true), intent)
+
+        // then
+        gateway.state.value.currentMode shouldBe LightMode.MAX
+    }
+
+    should("keep mode unchanged without throwing when command sender fails") {
+        // given
+        val (receiver, gateway) = createReceiver(
+            initialMode = LightMode.MAX,
+            isConnected = true,
+            commandSender = { throw IllegalStateException("GATT write failed") },
+        )
+        val intent = mockk<Intent> {
+            every { action } returns LupineTileActionReceiver.ACTION_QUICK_DIM_TOGGLE
+            every { getStringExtra(LupineTileActionReceiver.EXTRA_LIGHT_MODE) } returns null
         }
 
         // when

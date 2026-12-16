@@ -174,6 +174,7 @@ class LupineNumericDataTypeTest : ShouldSpec({
                     isConnected = true,
                     telemetry = sampleTelemetry(batteryVoltage = 7.5),
                 ),
+                commandSender = {},
             )
             val emitted = mutableListOf<StreamState>()
 
