@@ -14,6 +14,9 @@ data class LightTelemetry(
     val estimatedPowerWatts: Double
         get() = batteryVoltage * ledCurrentAmps
 
+    val validTemperatureCelsius: Double?
+        get() = temperatureCelsius.takeIf { it >= 0.0 }
+
     fun remainingBatteryPercent(capacity: BatteryCapacity = BatteryCapacity.DEFAULT): Int =
         capacity.remainingPercent(consumedAh)
 }

@@ -86,4 +86,10 @@ class DefaultLupineBleGateway(
             )
         }
     }
+
+    override fun onTelemetryLost() {
+        _state.update { current ->
+            current.copy(telemetry = null)
+        }
+    }
 }

@@ -10,125 +10,120 @@ class BatteryAlertMonitorTest : ShouldSpec({
         val monitor = BatteryAlertMonitor()
 
         // when
-        val highReading = monitor.evaluate(7.5)
-        val nearThreshold = monitor.evaluate(6.6)
+        val readings = listOf(7.5, 6.6, 6.6, 6.6).map { monitor.evaluate(it) }
 
         // then
-        highReading shouldBe null
-        nearThreshold shouldBe null
+        readings shouldBe listOf(null, null, null, null)
     }
 
-    should("trigger low battery alert once when voltage reaches or drops below low threshold") {
+    should("not trigger alert when a single reading sags below low threshold under load") {
+        // given
+        val monitor = BatteryAlertMonitor()
+
+        // when
+        val sag = monitor.evaluate(6.4)
+        val recovered = monitor.evaluate(6.9)
+        val sagAgain = monitor.evaluate(6.4)
+
+        // then
+        sag shouldBe null
+        recovered shouldBe null
+        sagAgain shouldBe null
+    }
+
+    should("trigger low battery alert once when two consecutive readings are at or below low threshold") {
         // given
         val monitor = BatteryAlertMonitor()
 
         // when
         val firstLow = monitor.evaluate(6.5)
+        val confirmedLow = monitor.evaluate(6.4)
         val repeatedLow = monitor.evaluate(6.4)
 
         // then
-        firstLow shouldBe BatteryAlertLevel.LOW
+        firstLow shouldBe null
+        confirmedLow shouldBe BatteryAlertLevel.LOW
         repeatedLow shouldBe null
     }
 
-    should("suppress repeated low battery alerts while voltage fluctuates within hysteresis band") {
+    should("suppress repeated low battery alerts when voltage fluctuates within hysteresis band") {
         // given
         val monitor = BatteryAlertMonitor()
+        monitor.evaluate(6.5)
         monitor.evaluate(6.5) shouldBe BatteryAlertLevel.LOW
 
         // when
         val partialRecovery = monitor.evaluate(6.7)
-        val sagAgain = monitor.evaluate(6.4)
+        val sagAgain = listOf(6.4, 6.4).map { monitor.evaluate(it) }
 
         // then
         partialRecovery shouldBe null
-        sagAgain shouldBe null
+        sagAgain shouldBe listOf(null, null)
     }
 
     should("re-arm low battery alert when voltage recovers by hysteresis margin") {
         // given
         val monitor = BatteryAlertMonitor()
+        monitor.evaluate(6.5)
         monitor.evaluate(6.5) shouldBe BatteryAlertLevel.LOW
 
         // when
         val recovered = monitor.evaluate(6.8)
-        val droppedAgain = monitor.evaluate(6.5)
+        val droppedAgain = listOf(6.5, 6.5).map { monitor.evaluate(it) }
 
         // then
         recovered shouldBe null
-        droppedAgain shouldBe BatteryAlertLevel.LOW
+        droppedAgain shouldBe listOf(null, BatteryAlertLevel.LOW)
     }
 
-    should("escalate from low to critical alert when voltage drops to or below critical threshold") {
+    should("escalate from low to critical alert when two consecutive readings are at or below critical threshold") {
         // given
         val monitor = BatteryAlertMonitor()
+        monitor.evaluate(6.5)
         monitor.evaluate(6.5) shouldBe BatteryAlertLevel.LOW
 
         // when
-        val firstCritical = monitor.evaluate(6.1)
-        val repeatedCritical = monitor.evaluate(6.0)
+        val readings = listOf(6.1, 6.0, 6.0).map { monitor.evaluate(it) }
 
         // then
-        firstCritical shouldBe BatteryAlertLevel.CRITICAL
-        repeatedCritical shouldBe null
+        readings shouldBe listOf(null, BatteryAlertLevel.CRITICAL, null)
     }
 
-    should("trigger critical alert and suppress low alert when voltage drops directly below critical threshold") {
+    should("trigger only critical alert when voltage drops directly below critical threshold") {
         // given
         val monitor = BatteryAlertMonitor()
         monitor.evaluate(7.5) shouldBe null
 
         // when
-        val directCritical = monitor.evaluate(6.0)
-        val bounceAboveCritical = monitor.evaluate(6.2)
+        val readings = listOf(6.0, 6.0, 6.2, 6.2).map { monitor.evaluate(it) }
 
         // then
-        directCritical shouldBe BatteryAlertLevel.CRITICAL
-        bounceAboveCritical shouldBe null
+        readings shouldBe listOf(null, BatteryAlertLevel.CRITICAL, null, null)
     }
 
     should("re-arm critical alert when voltage recovers by hysteresis margin above critical threshold") {
         // given
         val monitor = BatteryAlertMonitor()
+        monitor.evaluate(6.0)
         monitor.evaluate(6.0) shouldBe BatteryAlertLevel.CRITICAL
 
         // when
         val recoveredCritical = monitor.evaluate(6.4)
-        val droppedCriticalAgain = monitor.evaluate(6.1)
+        val droppedCriticalAgain = listOf(6.1, 6.1).map { monitor.evaluate(it) }
 
         // then
         recoveredCritical shouldBe null
-        droppedCriticalAgain shouldBe BatteryAlertLevel.CRITICAL
+        droppedCriticalAgain shouldBe listOf(null, BatteryAlertLevel.CRITICAL)
     }
 
-    should("ignore zero or negative voltage readings") {
+    should("ignore zero or negative voltage readings when counting consecutive low readings") {
         // given
         val monitor = BatteryAlertMonitor()
 
         // when
-        val zeroReading = monitor.evaluate(0.0)
-        val negativeReading = monitor.evaluate(-1.0)
-        val validLowReading = monitor.evaluate(6.5)
+        val readings = listOf(6.5, 0.0, -1.0, 6.5).map { monitor.evaluate(it) }
 
         // then
-        zeroReading shouldBe null
-        negativeReading shouldBe null
-        validLowReading shouldBe BatteryAlertLevel.LOW
-    }
-
-    should("re-arm both alert levels when reset is called") {
-        // given
-        val monitor = BatteryAlertMonitor()
-        monitor.evaluate(6.5) shouldBe BatteryAlertLevel.LOW
-        monitor.evaluate(6.1) shouldBe BatteryAlertLevel.CRITICAL
-
-        // when
-        monitor.reset()
-        val lowAfterReset = monitor.evaluate(6.5)
-        val criticalAfterReset = monitor.evaluate(6.1)
-
-        // then
-        lowAfterReset shouldBe BatteryAlertLevel.LOW
-        criticalAfterReset shouldBe BatteryAlertLevel.CRITICAL
+        readings shouldBe listOf(null, null, null, BatteryAlertLevel.LOW)
     }
 })

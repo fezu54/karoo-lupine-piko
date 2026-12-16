@@ -8,6 +8,7 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.pm.PackageManager
+import io.hammerhead.karooext.KarooSystemService
 import io.hammerhead.karooext.internal.Emitter
 import io.hammerhead.karooext.models.ConnectionStatus
 import io.hammerhead.karooext.models.DataType
@@ -28,10 +29,12 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -41,11 +44,11 @@ import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
 import org.happycode.karoo.lupinepiko.adapters.ble.LupineBleManager
 import org.happycode.karoo.lupinepiko.adapters.ble.LupinePacketCodec
 import org.happycode.karoo.lupinepiko.adapters.storage.SharedPrefsLightConfigRepository
+import org.happycode.karoo.lupinepiko.application.BatteryAlertDispatcher
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
 import org.happycode.karoo.lupinepiko.domain.BatteryAlertLevel
-import org.happycode.karoo.lupinepiko.domain.BatteryAlertMonitor
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.LightState
@@ -61,8 +64,8 @@ class LupinePikoExtensionTest : ShouldSpec({
         scope: CoroutineScope = CoroutineScope(UnconfinedTestDispatcher()),
         bleManagerFactory: (String, CoroutineScope) -> LupineBleManager = { _, _ -> mockk(relaxed = true) },
         statusPollIntervalMs: Long = LupinePikoExtension.DEFAULT_STATUS_POLL_INTERVAL_MS,
-        batteryAlertMonitorFactory: () -> BatteryAlertMonitor = { BatteryAlertMonitor() },
-        batteryAlertDispatcher: BatteryAlertDispatcher? = null,
+        telemetryTimeoutMs: Long = LupinePikoExtension.DEFAULT_TELEMETRY_TIMEOUT_MS,
+        batteryAlertDispatcher: BatteryAlertDispatcher = BatteryAlertDispatcher { _, _ -> },
     ): LupinePikoExtension {
         gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.MAX))
         val configRepo = SharedPrefsLightConfigRepository()
@@ -76,7 +79,7 @@ class LupinePikoExtensionTest : ShouldSpec({
             cycleLightModeUseCase = CycleLightModeUseCase(gateway = gateway, configRepository = configRepo),
             togglePowerUseCase = TogglePowerUseCase(gateway = gateway, configRepository = configRepo),
             statusPollIntervalMs = statusPollIntervalMs,
-            batteryAlertMonitorFactory = batteryAlertMonitorFactory,
+            telemetryTimeoutMs = telemetryTimeoutMs,
             batteryAlertDispatcher = batteryAlertDispatcher,
         )
     }
@@ -385,7 +388,7 @@ class LupinePikoExtensionTest : ShouldSpec({
         afterPowerOff shouldBe LightMode.OFF
     }
 
-    should("expose light control, brightness bar, and numeric telemetry data types") {
+    should("expose light control brightness bar and numeric telemetry data types when types are queried") {
         // then
         extension.types.map { it.typeId } shouldBe listOf(
             LupineGraphicalDataType.TYPE_LIGHT_CONTROL,
@@ -397,7 +400,7 @@ class LupinePikoExtensionTest : ShouldSpec({
         )
     }
 
-    should("periodically poll status while connected and stop polling on disconnect or cancel") {
+    should("periodically poll status when connected and stop polling when disconnected or cancelled") {
         val testDispatcher = StandardTestDispatcher()
         runTest(testDispatcher) {
             // given
@@ -464,7 +467,7 @@ class LupinePikoExtensionTest : ShouldSpec({
         }
     }
 
-    should("dispatch low and critical battery alerts and reset alerts on disconnect") {
+    should("dispatch low and critical battery alerts and preserve alert state when lamp reconnects") {
         runTest(UnconfinedTestDispatcher()) {
             // given
             val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
@@ -492,26 +495,31 @@ class LupinePikoExtensionTest : ShouldSpec({
             // when
             extensionWithAlerts.connectDevice("piko-11:22:33:44:55:66", emitter)
             connectionStateFlow.value = BleConnectionState.CONNECTED
-            incomingDataFlow.emit(statusPacket(adUAkku = 80)) // 7.20 V
-            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V -> LOW
+            incomingDataFlow.emit(statusPacket(adUAkku = 80)) // 7.20 V -> healthy
+            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V (1/2) -> wait for confirmation
+            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V (2/2) -> LOW
             incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V -> suppressed
-            incomingDataFlow.emit(statusPacket(adUAkku = 67)) // 6.03 V -> CRITICAL
             connectionStateFlow.value = BleConnectionState.DISCONNECTED
             connectionStateFlow.value = BleConnectionState.CONNECTED
-            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V -> LOW again after reconnect
+            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V -> suppressed across reconnect
+            incomingDataFlow.emit(statusPacket(adUAkku = 72)) // 6.48 V -> suppressed across reconnect
+            incomingDataFlow.emit(statusPacket(adUAkku = 67)) // 6.03 V (1/2) -> wait for confirmation
+            incomingDataFlow.emit(statusPacket(adUAkku = 67)) // 6.03 V (2/2) -> CRITICAL
+            connectionStateFlow.value = BleConnectionState.DISCONNECTED
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            incomingDataFlow.emit(statusPacket(adUAkku = 67)) // 6.03 V -> suppressed across reconnect
+            incomingDataFlow.emit(statusPacket(adUAkku = 67)) // 6.03 V -> suppressed across reconnect
 
             // then
-            dispatchedAlerts.size shouldBe 3
+            dispatchedAlerts.size shouldBe 2
             dispatchedAlerts[0].first shouldBe BatteryAlertLevel.LOW
             dispatchedAlerts[0].second shouldBe (6.48 plusOrMinus 0.01)
             dispatchedAlerts[1].first shouldBe BatteryAlertLevel.CRITICAL
             dispatchedAlerts[1].second shouldBe (6.03 plusOrMinus 0.01)
-            dispatchedAlerts[2].first shouldBe BatteryAlertLevel.LOW
-            dispatchedAlerts[2].second shouldBe (6.48 plusOrMinus 0.01)
         }
     }
 
-    should("stream voltage consumed capacity estimated power and temperature from registered numeric data types") {
+    should("stream rounded voltage capacity power and temperature when telemetry packets arrive") {
         runTest(UnconfinedTestDispatcher()) {
             // given
             val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
@@ -558,18 +566,104 @@ class LupinePikoExtensionTest : ShouldSpec({
 
             // then
             val voltageStreaming = voltageStates.last() as StreamState.Streaming
-            voltageStreaming.dataPoint.values[DataType.Field.SINGLE]!! shouldBe (8.10 plusOrMinus 0.01)
+            voltageStreaming.dataPoint.values[DataType.Field.SINGLE] shouldBe 8.1
 
             val capacityStreaming = capacityStates.last() as StreamState.Streaming
-            capacityStreaming.dataPoint.values[DataType.Field.SINGLE]!! shouldBe (1.30 plusOrMinus 0.01)
+            capacityStreaming.dataPoint.values[DataType.Field.SINGLE] shouldBe 1.3
 
             val powerStreaming = powerStates.last() as StreamState.Streaming
-            powerStreaming.dataPoint.values[DataType.Field.SINGLE]!! shouldBe (12.15 plusOrMinus 0.05)
+            powerStreaming.dataPoint.values[DataType.Field.SINGLE] shouldBe 12.1
 
             val validTempStreaming = temperatureStates[1] as StreamState.Streaming
-            validTempStreaming.dataPoint.values[DataType.Field.SINGLE]!! shouldBe (40.0 plusOrMinus 0.01)
+            validTempStreaming.dataPoint.values[DataType.Field.SINGLE] shouldBe 40.0
             temperatureStates.last() shouldBe StreamState.NotAvailable
         }
+    }
+
+    should("clear stale telemetry when lamp stops answering while staying connected") {
+        val testDispatcher = StandardTestDispatcher()
+        runTest(testDispatcher) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val incomingDataFlow = MutableSharedFlow<ByteArray>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns incomingDataFlow
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                statusPollIntervalMs = 3_000L,
+                telemetryTimeoutMs = 10_000L,
+            )
+            val voltageStates = mutableListOf<StreamState>()
+            val voltageEmitter = mockk<Emitter<StreamState>>(relaxed = true)
+            every { voltageEmitter.onNext(capture(voltageStates)) } returns Unit
+            extensionWithBle.types
+                .first { it.typeId == LupineNumericDataType.TYPE_BATTERY_VOLTAGE }
+                .startStream(voltageEmitter)
+
+            val statusPacket = byteArrayOf(
+                0x74, 0x26, 0x05, 0x20, 0x04, 100, 0, 90,
+                116, 0, 154.toByte(), 0, 1, 232.toByte(), 0, 0,
+            )
+
+            // when - first telemetry arrives
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", mockk(relaxed = true))
+            runCurrent()
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            incomingDataFlow.emit(statusPacket)
+            runCurrent()
+
+            // then - streaming live telemetry
+            (gateway.state.value.telemetry != null) shouldBe true
+            (voltageStates.last() is StreamState.Streaming) shouldBe true
+
+            // when - another packet arrives at 5s, resetting staleness timer
+            advanceTimeBy(5_000L)
+            runCurrent()
+            incomingDataFlow.emit(statusPacket)
+            runCurrent()
+            advanceTimeBy(9_000L)
+            runCurrent()
+
+            // then - still fresh 9s after second packet
+            (gateway.state.value.telemetry != null) shouldBe true
+
+            // when - 10s elapses without a packet
+            advanceTimeBy(1_000L)
+            runCurrent()
+
+            // then - connection preserved, stale telemetry cleared to Searching
+            gateway.state.value.isConnected shouldBe true
+            gateway.state.value.telemetry shouldBe null
+            voltageStates.last() shouldBe StreamState.Searching
+        }
+    }
+
+    should("connect alert dispatcher on create and disconnect it while cancelling scope when destroyed") {
+        // given
+        val lifecycleScope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+        val karooSystem = mockk<KarooSystemService>(relaxed = true)
+        val dispatcher = KarooBatteryAlertDispatcher(karooSystemFactory = { karooSystem })
+        val lifecycleExtension = createTestExtension(
+            scope = lifecycleScope,
+            batteryAlertDispatcher = dispatcher,
+        )
+
+        // when
+        lifecycleExtension.onCreate()
+
+        // then
+        verify(exactly = 1) { karooSystem.connect(any()) }
+
+        // when
+        lifecycleExtension.onDestroy()
+
+        // then
+        verify(exactly = 1) { karooSystem.disconnect() }
+        lifecycleScope.isActive shouldBe false
     }
 
     should("delegate onBonusAction to handleAction") {

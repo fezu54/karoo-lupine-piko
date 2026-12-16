@@ -104,6 +104,31 @@ class DefaultLupineBleGatewayTest : ShouldSpec({
             secondSent.size shouldBe 1
         }
 
+        should("clear cached telemetry but keep connection when telemetry is reported lost") {
+            // given
+            val telemetry = LightTelemetry(
+                model = LupineModel.PIKO_R_2019,
+                hardwareRevision = 6,
+                softwareRevision = 3,
+                isLampOff = false,
+                batteryVoltage = 7.9,
+                ledCurrentAmps = 1.2,
+                maxCurrentAmps = 3.0,
+                consumedAh = 0.6,
+                temperatureCelsius = 28.0,
+            )
+            val gateway = DefaultLupineBleGateway(initialState = LightState(currentMode = LightMode.HIGH))
+            gateway.onTelemetryReceived(telemetry)
+
+            // when
+            gateway.onTelemetryLost()
+
+            // then
+            gateway.state.value.isConnected shouldBe true
+            gateway.state.value.telemetry shouldBe null
+            gateway.state.value.currentMode shouldBe LightMode.HIGH
+        }
+
         should("clear cached telemetry when connection is lost to prevent stale readings") {
             // given
             val gateway = DefaultLupineBleGateway()

@@ -5,6 +5,8 @@ import io.hammerhead.karooext.internal.Emitter
 import io.hammerhead.karooext.models.DataPoint
 import io.hammerhead.karooext.models.DataType
 import io.hammerhead.karooext.models.StreamState
+import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -19,8 +21,13 @@ class LupineNumericDataType(
     typeId: String,
     private val gateway: LupineBleGateway,
     private val scope: CoroutineScope,
+    private val decimals: Int = 1,
     private val valueSelector: (LightTelemetry) -> Double?,
 ) : DataTypeImpl(extension = extension, typeId = typeId) {
+
+    init {
+        require(decimals >= 0) { "decimals must be non-negative" }
+    }
 
     override fun startStream(emitter: Emitter<StreamState>) {
         val job = Job(scope.coroutineContext[Job])
@@ -41,15 +48,21 @@ class LupineNumericDataType(
         if (!isConnected || currentTelemetry == null) {
             return StreamState.Searching
         }
-        return valueSelector(currentTelemetry)?.let { value ->
-            StreamState.Streaming(
-                DataPoint(
-                    dataTypeId = dataTypeId,
-                    values = mapOf(DataType.Field.SINGLE to value),
-                ),
-            )
-        } ?: StreamState.NotAvailable
+        return valueSelector(currentTelemetry)
+            ?.takeIf { it.isFinite() }
+            ?.roundTo(decimals)
+            ?.let { value ->
+                StreamState.Streaming(
+                    DataPoint(
+                        dataTypeId = dataTypeId,
+                        values = mapOf(DataType.Field.SINGLE to value),
+                    ),
+                )
+            } ?: StreamState.NotAvailable
     }
+
+    private fun Double.roundTo(decimals: Int): Double =
+        BigDecimal.valueOf(this).setScale(decimals, RoundingMode.HALF_UP).toDouble()
 
     companion object {
         const val TYPE_BATTERY_VOLTAGE = "lupine-battery-voltage"

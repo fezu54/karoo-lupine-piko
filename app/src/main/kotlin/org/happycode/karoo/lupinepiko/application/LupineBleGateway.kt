@@ -21,4 +21,6 @@ interface LupineBleGateway {
     fun onConnectionChanged(isConnected: Boolean)
 
     fun onTelemetryReceived(telemetry: LightTelemetry)
+
+    fun onTelemetryLost()
 }
