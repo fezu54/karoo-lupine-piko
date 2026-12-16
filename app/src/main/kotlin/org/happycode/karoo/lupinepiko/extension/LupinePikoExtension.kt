@@ -42,6 +42,7 @@ import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
 import timber.log.Timber
+import kotlin.time.Duration.Companion.milliseconds
 
 class LupinePikoExtension(
     private val defaultScope: CoroutineScope = CoroutineScope(Dispatchers.Main + SupervisorJob()),
@@ -338,14 +339,14 @@ class LupinePikoExtension(
                 }
             }
             if (statusPollIntervalMs <= 0L) break
-            delay(statusPollIntervalMs)
+            delay(statusPollIntervalMs.milliseconds)
         }
     }
 
     private fun CoroutineScope.launchTelemetryTimeout(sessionToken: Any): Job? =
         telemetryTimeoutMs.takeIf { it > 0L }?.let { timeoutMs ->
             launch {
-                delay(timeoutMs)
+                delay(timeoutMs.milliseconds)
                 if (activeConnectionToken === sessionToken) {
                     gateway.onTelemetryLost()
                 }
