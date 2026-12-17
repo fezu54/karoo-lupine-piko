@@ -51,6 +51,10 @@
                 <action android:name="org.happycode.karoo.lupinepiko.action.SET_LIGHT_MODE" />
             </intent-filter>
         </receiver>
+
+        <meta-data
+            android:name="io.hammerhead.karooext.MANIFEST_URL"
+            android:value="https://github.com/fezu54/karoo-lupine-piko/releases/latest/download/manifest.json" />
     </application>
 
 </manifest>

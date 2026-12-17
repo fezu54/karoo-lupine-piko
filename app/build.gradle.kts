@@ -1,4 +1,9 @@
 import org.gradle.api.JavaVersion.VERSION_11
+import org.happycode.karoo.lupinepiko.build.KarooAppManifestSpec
+import org.happycode.karoo.lupinepiko.build.KarooManifestJsonSerializer
+import org.happycode.karoo.lupinepiko.build.KarooManifestVersionNormalizer
+import org.happycode.karoo.lupinepiko.build.ReleaseNotesFormatter
+import java.io.File
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,7 +21,9 @@ android {
         minSdk = 26
         targetSdk = 37
         versionCode = (project.findProperty("versionCode") as? String)?.toInt() ?: 1
-        versionName = (project.findProperty("versionName") as? String) ?: "1.0"
+        versionName = KarooManifestVersionNormalizer.normalize(
+            (project.findProperty("versionName") as? String) ?: "1.0"
+        )
         buildConfigField("String", "VERSION_NAME", "\"${versionName}\"")
     }
     val keystoreFile = file("${System.getProperty("user.home")}/.keystore/karoo-lupine-piko.jks")
@@ -56,6 +63,7 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
+            it.systemProperty("project.rootDir", rootProject.projectDir.absolutePath)
         }
         unitTests.isReturnDefaultValues = true
     }
@@ -92,4 +100,65 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.register("generateManifest") {
+    description = "Generates manifest.json for the Hammerhead Karoo Extension Library."
+    group = "publishing"
+
+    val outputFile = layout.buildDirectory.file("outputs/manifest/manifest.json")
+    val appId = requireNotNull(android.defaultConfig.applicationId)
+    val resolvedVersion = requireNotNull(android.defaultConfig.versionName)
+    val resolvedVersionCode = requireNotNull(android.defaultConfig.versionCode)
+    val baseUrl = (project.findProperty("manifestBaseUrl") as? String)
+        ?: "https://github.com/fezu54/karoo-lupine-piko/releases/latest/download"
+    val releaseNotesPath = project.findProperty("releaseNotesFile") as? String
+    val inlineReleaseNotes = project.findProperty("releaseNotes") as? String
+    val rootDir = rootProject.projectDir
+    val resolvedNotesFile = releaseNotesPath?.let { path ->
+        File(path).let { if (it.isAbsolute) it else rootDir.resolve(path) }
+    }
+
+    inputs.property("packageName", appId)
+    inputs.property("versionName", resolvedVersion)
+    inputs.property("versionCode", resolvedVersionCode)
+    inputs.property("baseUrl", baseUrl)
+    inputs.property("inlineReleaseNotes", inlineReleaseNotes ?: "")
+    inputs.property("releaseNotesPath", releaseNotesPath ?: "")
+    resolvedNotesFile?.let { file -> inputs.file(file).optional() }
+    outputs.file(outputFile)
+
+    doLast {
+        val rawNotes = resolvedNotesFile?.takeIf { it.exists() }?.readText()
+            ?: inlineReleaseNotes
+
+        val screenshotFiles = listOf(
+            "datafields_ride.png",
+            "datafields_high_beam.png",
+            "cockpit_main.png",
+            "cockpit_settings.png",
+            "cockpit_modes.png"
+        )
+
+        val spec = KarooAppManifestSpec(
+            label = "Karoo Lupine Piko",
+            packageName = appId,
+            latestApkUrl = "$baseUrl/app-release.apk",
+            latestVersion = resolvedVersion,
+            latestVersionCode = resolvedVersionCode,
+            iconUrl = "$baseUrl/karoo-lupine-piko.png",
+            developer = "fezu54",
+            description = "Control your Lupine Piko Bluetooth bike light directly from Hammerhead Karoo. " +
+                "Includes one-tap high-beam and dimmed dazzle protection, an interactive brightness bar, " +
+                "auto-dim when stopped, live battery and power telemetry fields, and low-battery alerts.",
+            releaseNotes = ReleaseNotesFormatter.format(rawNotes),
+            screenshotUrls = screenshotFiles.map { fileName -> "$baseUrl/$fileName" },
+            tags = emptyList()
+        )
+
+        val target = outputFile.get().asFile
+        target.parentFile.mkdirs()
+        target.writeText(KarooManifestJsonSerializer.toJson(spec))
+        println("Generated ${target.absolutePath} for version $resolvedVersion ($resolvedVersionCode)")
+    }
 }

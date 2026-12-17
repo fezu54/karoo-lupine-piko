@@ -48,3 +48,31 @@ Multi-step direct brightness control tile with active segment indicators and hea
   <img src="docs/images/cockpit_modes.png" width="240" alt="Direct Mode Selection" />
 </p>
 
+## Installation & Setup
+
+### Option A: Karoo Extension Library (Store & Auto-Updates)
+
+Once listed in Hammerhead's Extension Library (or configured via the Hammerhead Developer Dashboard using `https://github.com/fezu54/karoo-lupine-piko/releases/latest/download/manifest.json`), you can install **Karoo Lupine Piko** directly on your Karoo and receive automatic update prompts when new releases are published.
+
+### Option B: Manual Sideloading
+
+1. **Download the APK**: Grab the latest `app-release.apk` from the [Releases](https://github.com/fezu54/karoo-lupine-piko/releases) page.
+2. **Sideload onto Karoo**: Install the APK via ADB or the Karoo Companion App (Karoo 3):
+
+   ```bash
+   adb install -r app-release.apk
+   ```
+
+### First-Time Pairing & Configuration
+
+1. **Pair the Sensor**:
+   - Turn on your Lupine Piko lamp so Bluetooth is active.
+   - On the Karoo, open **Settings** > **Sensors** > **Add Sensor**.
+   - Select your Lupine lamp.
+2. **Add Data Fields**:
+   - Open your preferred Karoo Ride Profile.
+   - Edit the screen layout and add Lupine fields such as `Lupine Light Control`, `Lupine Brightness Bar`, or battery and power telemetry fields.
+3. **Configure Parameters**:
+   - Open the **Karoo Lupine Piko** companion app from the main app launcher.
+   - Adjust your high-beam and dimmed presets, enabled cycle modes, battery pack capacity, and auto-dim when stopped settings.
+
