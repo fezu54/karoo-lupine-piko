@@ -7,6 +7,17 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump type for manual release'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
 
 permissions:
   contents: write
@@ -45,56 +56,76 @@ jobs:
       - name: Check commit message for release criteria
         if: github.ref == 'refs/heads/main'
         id: check_commit
+        env:
+          MANUAL_BUMP: ${{ inputs.bump }}
         run: |
-          commit_subject=$(git log -1 --pretty=%s $GITHUB_SHA)
-          commit_body=$(git log -1 --pretty=%b $GITHUB_SHA)
-          echo "Commit subject: $commit_subject"
-          
-          is_breaking=false
-          if echo "$commit_subject" | grep -qE '^(feat|fix|refactor)(\(.*\))?!:|\[BREAKING\]' || echo "$commit_body" | grep -qE '^BREAKING[- ]CHANGE:'; then
-            is_breaking=true
+          bump_type=""
+
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            bump_type="${MANUAL_BUMP:-patch}"
+            echo "Manual release requested with bump: $bump_type"
+          else
+            commit_subject=$(git log -1 --pretty=%s "$GITHUB_SHA")
+            commit_body=$(git log -1 --pretty=%b "$GITHUB_SHA")
+            echo "Commit subject: $commit_subject"
+
+            if echo "$commit_subject" | grep -qE '^(feat|fix|refactor)(\(.*\))?!:|\[BREAKING\]' || echo "$commit_body" | grep -qE '^BREAKING[- ]CHANGE:'; then
+              bump_type="major"
+            elif echo "$commit_subject" | grep -qE '^(feat|refactor)(\(.*\))?:'; then
+              bump_type="minor"
+            elif echo "$commit_subject" | grep -qE '^fix(\(.*\))?:'; then
+              bump_type="patch"
+            fi
           fi
 
-          if [ "$is_breaking" = true ] || echo "$commit_subject" | grep -qE '^(feat|fix|refactor)(\(.*\))?:'; then
-            echo "should_release=true" >> $GITHUB_ENV
-            echo "Matches release criteria."
-            
+          if [ -n "$bump_type" ]; then
+            echo "should_release=true" >> "$GITHUB_ENV"
+            echo "Matches release criteria ($bump_type)."
+
             git fetch --tags origin
             prev_tag=$(git describe --tags --abbrev=0 --match "v*" 2>/dev/null || echo "v0.0.0")
-            echo "prev_tag=$prev_tag" >> $GITHUB_ENV
-            
+            echo "prev_tag=$prev_tag" >> "$GITHUB_ENV"
+
             version=${prev_tag#v}
             version=${version%%-*}
             version=${version%%+*}
-            
+
             IFS='.' read -r major minor patch <<< "$version" || true
-            
+
             major=$(echo "$major" | grep -oE '^[0-9]+' || echo "0")
             minor=$(echo "$minor" | grep -oE '^[0-9]+' || echo "0")
             patch=$(echo "$patch" | grep -oE '^[0-9]+' || echo "0")
-            
+
             major=$((10#$major))
             minor=$((10#$minor))
             patch=$((10#$patch))
-            
-            if [ "$is_breaking" = true ]; then
-              major=$((major + 1))
-              minor=0
-              patch=0
-            elif echo "$commit_subject" | grep -qE '^(feat|refactor)(\(.*\))?:'; then
-              minor=$((minor + 1))
-              patch=0
-            elif echo "$commit_subject" | grep -qE '^fix(\(.*\))?:'; then
-              patch=$((patch + 1))
-            fi
-            
+
+            case "$bump_type" in
+              major)
+                major=$((major + 1))
+                minor=0
+                patch=0
+                ;;
+              minor)
+                minor=$((minor + 1))
+                patch=0
+                ;;
+              patch)
+                patch=$((patch + 1))
+                ;;
+              *)
+                echo "Unsupported bump type: $bump_type" >&2
+                exit 1
+                ;;
+            esac
+
             new_version="$major.$minor.$patch"
             new_tag="v$new_version"
-            echo "new_version=$new_version" >> $GITHUB_ENV
-            echo "new_tag=$new_tag" >> $GITHUB_ENV
+            echo "new_version=$new_version" >> "$GITHUB_ENV"
+            echo "new_tag=$new_tag" >> "$GITHUB_ENV"
             echo "New version: $new_tag"
           else
-            echo "should_release=false" >> $GITHUB_ENV
+            echo "should_release=false" >> "$GITHUB_ENV"
             echo "Does not match release criteria."
           fi
 
