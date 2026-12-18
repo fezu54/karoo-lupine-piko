@@ -3,7 +3,9 @@ import org.happycode.karoo.lupinepiko.build.KarooAppManifestSpec
 import org.happycode.karoo.lupinepiko.build.KarooManifestJsonSerializer
 import org.happycode.karoo.lupinepiko.build.KarooManifestVersionNormalizer
 import org.happycode.karoo.lupinepiko.build.ReleaseNotesFormatter
+import org.happycode.karoo.lupinepiko.build.ReleaseNotesGenerator
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.android.application)
@@ -100,6 +102,41 @@ dependencies {
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.register("generateReleaseNotes") {
+    description = "Generates release_notes.md with full details for release commits and titles for others."
+    group = "publishing"
+
+    val previousTag = (project.findProperty("prevTag") as? String) ?: System.getenv("prev_tag")
+    val outputPath = (project.findProperty("outputFile") as? String) ?: "release_notes.md"
+    val rootDir = rootProject.projectDir
+    val targetFile = File(outputPath).let { if (it.isAbsolute) it else rootDir.resolve(outputPath) }
+
+    outputs.upToDateWhen { false }
+    outputs.file(targetFile)
+
+    doLast {
+        val process = ProcessBuilder(ReleaseNotesGenerator.gitLogArgs(previousTag))
+            .directory(rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        val finished = process.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            throw GradleException("git log timed out while generating release notes.")
+        }
+        if (process.exitValue() != 0) {
+            throw GradleException("git log failed (exit ${process.exitValue()}): $output")
+        }
+
+        val commits = ReleaseNotesGenerator.parseGitLog(output)
+        val notes = ReleaseNotesGenerator.generate(commits)
+        targetFile.parentFile?.mkdirs()
+        targetFile.writeText(notes)
+        println("Generated ${targetFile.absolutePath} from ${commits.size} commits")
+    }
 }
 
 tasks.register("generateManifest") {
