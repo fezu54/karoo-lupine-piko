@@ -16,6 +16,8 @@ import io.hammerhead.karooext.models.DataType
 import io.hammerhead.karooext.models.Device
 import io.hammerhead.karooext.models.DeviceEvent
 import io.hammerhead.karooext.models.OnConnectionStatus
+import io.hammerhead.karooext.models.ReleaseBluetooth
+import io.hammerhead.karooext.models.RequestBluetooth
 import io.hammerhead.karooext.models.StreamState
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.doubles.plusOrMinus
@@ -28,6 +30,7 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import io.mockk.verifyOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,6 +77,9 @@ class LupinePikoExtensionTest : ShouldSpec({
         commandSender: (suspend (ByteArray) -> Unit)? = {},
         configRepo: SharedPrefsLightConfigRepository = SharedPrefsLightConfigRepository(),
         rideMotionProviderFactory: (Context) -> KarooRideMotionProvider = { mockk(relaxed = true) },
+        karooSystem: KarooSystemService = mockk(relaxed = true),
+        karooSystemFactory: (Context) -> KarooSystemService = { karooSystem },
+        leaseIdGenerator: () -> String = { "test-lease-id" },
     ): LupinePikoExtension {
         gateway = if (commandSender != null) {
             DefaultLupineBleGateway(
@@ -99,6 +105,8 @@ class LupinePikoExtensionTest : ShouldSpec({
             batteryAlertDispatcher = batteryAlertDispatcher,
             configRepository = configRepo,
             rideMotionProviderFactory = rideMotionProviderFactory,
+            karooSystemFactory = karooSystemFactory,
+            leaseIdGenerator = leaseIdGenerator,
         )
     }
 
@@ -945,5 +953,356 @@ class LupinePikoExtensionTest : ShouldSpec({
         verify(exactly = 1) { motionProvider.start() }
         verify(exactly = 1) { motionProvider.stop() }
         lifecycleScope.isActive shouldBe false
+    }
+
+    fun stubScanMocks(spyExtension: LupinePikoExtension) {
+        val bluetoothManager = mockk<BluetoothManager>()
+        val bluetoothAdapter = mockk<BluetoothAdapter>()
+        val scanner = mockk<BluetoothLeScanner>(relaxed = true)
+        every { spyExtension.checkSelfPermission(any()) } returns PackageManager.PERMISSION_GRANTED
+        every { spyExtension.getSystemService(BluetoothManager::class.java) } returns bluetoothManager
+        every { bluetoothManager.adapter } returns bluetoothAdapter
+        every { bluetoothAdapter.isEnabled } returns true
+        every { bluetoothAdapter.bluetoothLeScanner } returns scanner
+    }
+
+    should("request Bluetooth lease during scan and release it before disconnecting when scan is cancelled") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val appContext = mockk<Context>(relaxed = true)
+        var capturedContext: Context? = null
+        val spyExtension = spyk(
+            createTestExtension(
+                karooSystemFactory = { ctx ->
+                    capturedContext = ctx
+                    karooSystem
+                },
+                leaseIdGenerator = { "1" },
+            ),
+        )
+        every { spyExtension.applicationContext } returns appContext
+        stubScanMocks(spyExtension)
+        val emitter = mockk<Emitter<Device>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.startScan(emitter)
+
+        // then
+        capturedContext shouldBe appContext
+        verify(exactly = 1) { karooSystem.dispatch(RequestBluetooth("karoo-lupine-piko:scan:1")) }
+
+        // when
+        cancelSlot.captured()
+
+        // then
+        verifyOrder {
+            karooSystem.dispatch(ReleaseBluetooth("karoo-lupine-piko:scan:1"))
+            karooSystem.disconnect()
+        }
+    }
+
+    should("use distinct Bluetooth lease resource IDs for concurrent scans") {
+        // given
+        val karooSystem1 = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val karooSystem2 = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val karooSystems = ArrayDeque(listOf(karooSystem1, karooSystem2))
+        val leaseIds = ArrayDeque(listOf("1", "2"))
+        val spyExtension = spyk(
+            createTestExtension(
+                karooSystemFactory = { karooSystems.removeFirst() },
+                leaseIdGenerator = { leaseIds.removeFirst() },
+            ),
+        )
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        stubScanMocks(spyExtension)
+        val emitter1 = mockk<Emitter<Device>>(relaxed = true)
+        val emitter2 = mockk<Emitter<Device>>(relaxed = true)
+        val cancelSlot1 = slot<() -> Unit>()
+        val cancelSlot2 = slot<() -> Unit>()
+        every { emitter1.setCancellable(capture(cancelSlot1)) } returns Unit
+        every { emitter2.setCancellable(capture(cancelSlot2)) } returns Unit
+
+        // when
+        spyExtension.startScan(emitter1)
+        spyExtension.startScan(emitter2)
+
+        // then
+        verify(exactly = 1) { karooSystem1.dispatch(RequestBluetooth("karoo-lupine-piko:scan:1")) }
+        verify(exactly = 1) { karooSystem2.dispatch(RequestBluetooth("karoo-lupine-piko:scan:2")) }
+
+        // when
+        cancelSlot1.captured()
+
+        // then
+        verifyOrder {
+            karooSystem1.dispatch(ReleaseBluetooth("karoo-lupine-piko:scan:1"))
+            karooSystem1.disconnect()
+        }
+        verify(exactly = 0) { karooSystem2.dispatch(ofType<ReleaseBluetooth>()) }
+    }
+
+    should("not request Bluetooth lease during scan when permission is missing") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true)
+        val spyExtension = spyk(createTestExtension(karooSystem = karooSystem))
+        every { spyExtension.checkSelfPermission(any()) } returns PackageManager.PERMISSION_DENIED
+        val emitter = mockk<Emitter<Device>>(relaxed = true)
+
+        // when
+        spyExtension.startScan(emitter)
+
+        // then
+        verify(exactly = 0) { karooSystem.connect(any()) }
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+    }
+
+    should("not request Bluetooth lease during scan when Karoo system fails to connect") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(false)
+            }
+        }
+        val spyExtension = spyk(createTestExtension(karooSystem = karooSystem))
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        stubScanMocks(spyExtension)
+        val emitter = mockk<Emitter<Device>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.startScan(emitter)
+
+        // then
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+
+        // when
+        cancelSlot.captured()
+
+        // then
+        verify(exactly = 0) { karooSystem.dispatch(ofType<ReleaseBluetooth>()) }
+        verify(exactly = 1) { karooSystem.disconnect() }
+    }
+
+    should("not request Bluetooth lease when scan Karoo system connects after scan cancellation") {
+        // given
+        val connectCallbackSlot = slot<(Boolean) -> Unit>()
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(capture(connectCallbackSlot)) } returns Unit
+        }
+        val spyExtension = spyk(createTestExtension(karooSystem = karooSystem))
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        stubScanMocks(spyExtension)
+        val emitter = mockk<Emitter<Device>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.startScan(emitter)
+        cancelSlot.captured()
+        connectCallbackSlot.captured(true)
+
+        // then
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+        verify(exactly = 0) { karooSystem.dispatch(ofType<ReleaseBluetooth>()) }
+    }
+
+    should("request Bluetooth lease on connectDevice and release it before disconnecting when cancelled") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val appContext = mockk<Context>(relaxed = true)
+        var capturedContext: Context? = null
+        val bleManager = mockk<LupineBleManager>(relaxed = true) {
+            every { connectionState } returns MutableStateFlow(BleConnectionState.DISCONNECTED)
+            every { notificationsEnabled } returns MutableSharedFlow()
+            every { incomingData } returns MutableSharedFlow()
+        }
+        val spyExtension = spyk(
+            createTestExtension(
+                bleManagerFactory = { _, _ -> bleManager },
+                karooSystemFactory = { ctx ->
+                    capturedContext = ctx
+                    karooSystem
+                },
+                leaseIdGenerator = { "1" },
+            ),
+        )
+        every { spyExtension.applicationContext } returns appContext
+        val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.connectDevice("piko-11:22:33:44:55:66", emitter)
+
+        // then
+        capturedContext shouldBe appContext
+        verify(exactly = 1) {
+            karooSystem.dispatch(RequestBluetooth("karoo-lupine-piko:piko-11:22:33:44:55:66:1"))
+        }
+
+        // when
+        cancelSlot.captured()
+
+        // then
+        verifyOrder {
+            karooSystem.dispatch(ReleaseBluetooth("karoo-lupine-piko:piko-11:22:33:44:55:66:1"))
+            karooSystem.disconnect()
+        }
+    }
+
+    should("use distinct Bluetooth lease resource IDs for overlapping connectDevice calls on the same uid") {
+        // given
+        val karooSystem1 = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val karooSystem2 = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(true)
+            }
+        }
+        val karooSystems = ArrayDeque(listOf(karooSystem1, karooSystem2))
+        val leaseIds = ArrayDeque(listOf("1", "2"))
+        val bleManager = mockk<LupineBleManager>(relaxed = true) {
+            every { connectionState } returns MutableStateFlow(BleConnectionState.DISCONNECTED)
+            every { notificationsEnabled } returns MutableSharedFlow()
+            every { incomingData } returns MutableSharedFlow()
+        }
+        val spyExtension = spyk(
+            createTestExtension(
+                bleManagerFactory = { _, _ -> bleManager },
+                karooSystemFactory = { karooSystems.removeFirst() },
+                leaseIdGenerator = { leaseIds.removeFirst() },
+            ),
+        )
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        val firstEmitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+        val secondEmitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+        val firstCancelSlot = slot<() -> Unit>()
+        val secondCancelSlot = slot<() -> Unit>()
+        every { firstEmitter.setCancellable(capture(firstCancelSlot)) } returns Unit
+        every { secondEmitter.setCancellable(capture(secondCancelSlot)) } returns Unit
+
+        // when
+        spyExtension.connectDevice("piko-11:22:33:44:55:66", firstEmitter)
+        spyExtension.connectDevice("piko-11:22:33:44:55:66", secondEmitter)
+
+        // then
+        verify(exactly = 1) {
+            karooSystem1.dispatch(RequestBluetooth("karoo-lupine-piko:piko-11:22:33:44:55:66:1"))
+        }
+        verify(exactly = 1) {
+            karooSystem2.dispatch(RequestBluetooth("karoo-lupine-piko:piko-11:22:33:44:55:66:2"))
+        }
+
+        // when
+        firstCancelSlot.captured()
+
+        // then
+        verifyOrder {
+            karooSystem1.dispatch(ReleaseBluetooth("karoo-lupine-piko:piko-11:22:33:44:55:66:1"))
+            karooSystem1.disconnect()
+        }
+        verify(exactly = 0) { karooSystem2.dispatch(ofType<ReleaseBluetooth>()) }
+        verify(exactly = 0) { karooSystem2.disconnect() }
+    }
+
+    should("not request Bluetooth lease on connectDevice when uid has no valid MAC address") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true)
+        val extensionWithKaroo = createTestExtension(karooSystem = karooSystem)
+        val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+
+        // when
+        extensionWithKaroo.connectDevice("invalid-uid", emitter)
+
+        // then
+        verify(exactly = 0) { karooSystem.connect(any()) }
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+    }
+
+    should("not request Bluetooth lease on connectDevice when Karoo system fails to connect") {
+        // given
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(any()) } answers {
+                firstArg<(Boolean) -> Unit>().invoke(false)
+            }
+        }
+        val bleManager = mockk<LupineBleManager>(relaxed = true) {
+            every { connectionState } returns MutableStateFlow(BleConnectionState.DISCONNECTED)
+            every { notificationsEnabled } returns MutableSharedFlow()
+            every { incomingData } returns MutableSharedFlow()
+        }
+        val spyExtension = spyk(
+            createTestExtension(
+                bleManagerFactory = { _, _ -> bleManager },
+                karooSystem = karooSystem,
+            ),
+        )
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.connectDevice("piko-11:22:33:44:55:66", emitter)
+        cancelSlot.captured()
+
+        // then
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+        verify(exactly = 0) { karooSystem.dispatch(ofType<ReleaseBluetooth>()) }
+        verify(exactly = 1) { karooSystem.disconnect() }
+    }
+
+    should("not request Bluetooth lease on connectDevice when connect callback fires after cancellation") {
+        // given
+        val connectCallbackSlot = slot<(Boolean) -> Unit>()
+        val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+            every { connect(capture(connectCallbackSlot)) } returns Unit
+        }
+        val bleManager = mockk<LupineBleManager>(relaxed = true) {
+            every { connectionState } returns MutableStateFlow(BleConnectionState.DISCONNECTED)
+            every { notificationsEnabled } returns MutableSharedFlow()
+            every { incomingData } returns MutableSharedFlow()
+        }
+        val spyExtension = spyk(
+            createTestExtension(
+                bleManagerFactory = { _, _ -> bleManager },
+                karooSystem = karooSystem,
+            ),
+        )
+        every { spyExtension.applicationContext } returns mockk(relaxed = true)
+        val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+        val cancelSlot = slot<() -> Unit>()
+        every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+        // when
+        spyExtension.connectDevice("piko-11:22:33:44:55:66", emitter)
+        cancelSlot.captured()
+        connectCallbackSlot.captured(true)
+
+        // then
+        verify(exactly = 0) { karooSystem.dispatch(ofType<RequestBluetooth>()) }
+        verify(exactly = 0) { karooSystem.dispatch(ofType<ReleaseBluetooth>()) }
     }
 })
