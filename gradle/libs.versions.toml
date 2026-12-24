@@ -6,7 +6,7 @@ kable = "0.46.1"
 kotlinxCoroutines = "1.11.0"
 timber = "5.0.1"
 
-androidxCore = "1.19.1"
+androidxCore = "1.20.0"
 androidxLifecycle = "2.11.0"
 androidxActivity = "1.13.0"
 androidxComposeUi = "1.12.1"
