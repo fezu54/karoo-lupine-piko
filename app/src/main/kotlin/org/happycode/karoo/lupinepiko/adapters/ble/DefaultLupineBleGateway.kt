@@ -1,23 +1,30 @@
 package org.happycode.karoo.lupinepiko.adapters.ble
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.happycode.karoo.lupinepiko.application.LupineBleGateway
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.LightState
 import org.happycode.karoo.lupinepiko.domain.LightTelemetry
 import org.happycode.karoo.lupinepiko.domain.LupineModel
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 class DefaultLupineBleGateway(
     initialState: LightState = LightState(),
     @Volatile
     private var commandSender: (suspend (ByteArray) -> Unit)? = null,
+    private val buttonStepDelay: Duration = DEFAULT_BUTTON_STEP_DELAY,
 ) : LupineBleGateway {
     private val _state = MutableStateFlow(initialState)
     override val state: StateFlow<LightState> = _state.asStateFlow()
+    private val modeCommandMutex = Mutex()
 
     fun setCommandSender(sender: suspend (ByteArray) -> Unit) {
         commandSender = sender
@@ -31,12 +38,17 @@ class DefaultLupineBleGateway(
 
     override suspend fun applyMode(mode: LightMode): Result<LightState> = sendGuarded { sender ->
         val currentTelemetry = _state.value.telemetry
-        val payload = LupinePacketCodec.encodeDirectMode(
+        val payloads = LupinePacketCodec.encodeMode(
             mode = mode,
             softwareRevision = currentTelemetry?.softwareRevision ?: 0,
             model = currentTelemetry?.model ?: LupineModel.PIKO_R_2019,
         )
-        sender(payload)
+        modeCommandMutex.withLock {
+            payloads.forEachIndexed { index, payload ->
+                if (index > 0) delay(buttonStepDelay)
+                sender(payload)
+            }
+        }
         _state.update { current ->
             current.copy(
                 currentMode = mode,
@@ -93,7 +105,7 @@ class DefaultLupineBleGateway(
             current.copy(
                 isConnected = true,
                 telemetry = telemetry,
-                currentMode = if (telemetry.isLampOff) LightMode.OFF else current.currentMode,
+                currentMode = reportedMode(telemetry = telemetry, currentMode = current.currentMode),
                 previousBrightMode = when {
                     telemetry.isLampOff && current.currentMode.isBright -> current.currentMode
                     else -> current.previousBrightMode
@@ -106,5 +118,16 @@ class DefaultLupineBleGateway(
         _state.update { current ->
             current.copy(telemetry = null)
         }
+    }
+
+    private fun reportedMode(telemetry: LightTelemetry, currentMode: LightMode): LightMode = when {
+        telemetry.isLampOff -> LightMode.OFF
+        telemetry.model != LupineModel.NANO_AF -> currentMode
+        telemetry.isHighBeamActive -> currentMode.takeIf { it.isBright } ?: LightMode.HIGH
+        else -> currentMode.takeIf { it != LightMode.OFF && !it.isBright } ?: LightMode.DIMMED
+    }
+
+    private companion object {
+        val DEFAULT_BUTTON_STEP_DELAY: Duration = 500.milliseconds
     }
 }

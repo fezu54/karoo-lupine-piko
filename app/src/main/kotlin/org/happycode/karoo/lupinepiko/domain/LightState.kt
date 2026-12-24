@@ -8,4 +8,7 @@ data class LightState(
 ) {
     val isDimmedForOncoming: Boolean
         get() = currentMode == LightMode.DIMMED || currentMode == LightMode.DIFFUSE
+
+    val isHighBeamOnNanoAf: Boolean
+        get() = isConnected && currentMode.isBright && telemetry?.model == LupineModel.NANO_AF
 }

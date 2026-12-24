@@ -10,6 +10,7 @@ data class LightTelemetry(
     val maxCurrentAmps: Double,
     val consumedAh: Double,
     val temperatureCelsius: Double,
+    val isHighBeamActive: Boolean = false,
 ) {
     val estimatedPowerWatts: Double
         get() = batteryVoltage * ledCurrentAmps

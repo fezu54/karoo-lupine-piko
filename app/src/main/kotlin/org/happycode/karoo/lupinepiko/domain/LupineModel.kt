@@ -6,5 +6,6 @@ enum class LupineModel {
     BLIKA,
     BLIKA_2,
     ALPHA,
+    NANO_AF,
     UNKNOWN,
 }

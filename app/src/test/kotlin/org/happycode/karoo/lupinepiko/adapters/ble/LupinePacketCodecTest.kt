@@ -76,6 +76,50 @@ class LupinePacketCodecTest : ShouldSpec({
         }
     }
 
+    context("LupinePacketCodec Nano AF button sequences") {
+        should("encode off as the main button off command") {
+            // when
+            val payloads = LupinePacketCodec.encodeMode(mode = LightMode.OFF, model = LupineModel.NANO_AF)
+
+            // then
+            payloads.map { it.toList() } shouldBe listOf(listOf<Byte>(0x74, 0x31))
+        }
+
+        should("encode every dimmed mode as the secondary button low beam command") {
+            // when
+            val payloads = listOf(LightMode.DIMMED, LightMode.DIFFUSE, LightMode.LOW).map { mode ->
+                LupinePacketCodec.encodeMode(mode = mode, model = LupineModel.NANO_AF).map { it.toList() }
+            }
+
+            // then
+            payloads shouldBe List(3) { listOf(listOf<Byte>(0x74, 0x12)) }
+        }
+
+        should("encode every bright mode as low beam followed by the main button press") {
+            // when
+            val payloads = listOf(LightMode.MEDIUM, LightMode.HIGH, LightMode.MAX).map { mode ->
+                LupinePacketCodec.encodeMode(mode = mode, model = LupineModel.NANO_AF).map { it.toList() }
+            }
+
+            // then
+            payloads shouldBe List(3) { listOf(listOf<Byte>(0x74, 0x12), listOf<Byte>(0x74, 0x11)) }
+        }
+
+        should("keep a single direct mode payload for Piko models") {
+            // when
+            val payloads = LupinePacketCodec.encodeMode(
+                mode = LightMode.MAX,
+                softwareRevision = 4,
+                model = LupineModel.PIKO_R_2019,
+            )
+
+            // then
+            payloads.map { it.toList() } shouldBe listOf(
+                byteArrayOf(0x6D, 0x26, 0x04, 0xE8.toByte(), 0x41).toList(),
+            )
+        }
+    }
+
     context("LupinePacketCodec 16-byte status decoding") {
         should("decode 16-byte status packet from Piko R 2019") {
             // given
@@ -136,7 +180,50 @@ class LupinePacketCodecTest : ShouldSpec({
             LupinePacketCodec.decodeModel(highNibble = 5, lowNibble = 0) shouldBe LupineModel.BLIKA
             LupinePacketCodec.decodeModel(highNibble = 5, lowNibble = 1) shouldBe LupineModel.BLIKA_2
             LupinePacketCodec.decodeModel(highNibble = 6, lowNibble = 0) shouldBe LupineModel.ALPHA
-            LupinePacketCodec.decodeModel(highNibble = 9, lowNibble = 0) shouldBe LupineModel.UNKNOWN
+            LupinePacketCodec.decodeModel(highNibble = 9, lowNibble = 0) shouldBe LupineModel.NANO_AF
+            LupinePacketCodec.decodeModel(highNibble = 7, lowNibble = 0) shouldBe LupineModel.UNKNOWN
+        }
+
+        should("decode Nano AF status packets with high beam from the blue LED flag") {
+            // given
+            val highBeamPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0x00, 0x10, 0x04, 0x00, 0x00, 0x62,
+                0x00, 0xA8.toByte(), 0x14, 0x08, 0x00, 0x00, 0x00, 0x00,
+            )
+            val lowBeamPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0x00, 0x10, 0x01, 0x00, 0x00, 0x62,
+                0x00, 0xA2.toByte(), 0x02, 0x08, 0x00, 0x00, 0x00, 0x00,
+            )
+            val offPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0x00, 0x90.toByte(), 0x00, 0x00, 0x00, 0x5F,
+                0x00, 0xA8.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            )
+
+            // when
+            val highBeam = LupinePacketCodec.decodeStatus(highBeamPacket)
+            val lowBeam = LupinePacketCodec.decodeStatus(lowBeamPacket)
+            val off = LupinePacketCodec.decodeStatus(offPacket)
+
+            // then
+            highBeam?.model shouldBe LupineModel.NANO_AF
+            highBeam?.isLampOff shouldBe false
+            highBeam?.isHighBeamActive shouldBe true
+            highBeam?.batteryVoltage?.shouldBe(8.82 plusOrMinus 0.01)
+            lowBeam?.isLampOff shouldBe false
+            lowBeam?.isHighBeamActive shouldBe false
+            off?.isLampOff shouldBe true
+            off?.isHighBeamActive shouldBe false
+        }
+
+        should("not report high beam for other models that light the blue LED flag") {
+            // given
+            val pikoPacket = byteArrayOf(
+                0x74, 0x26, 0x05, 0x20, 0x04, 0x00, 0x00, 90,
+                116, 0x00, 125, 0x00, 0x01, 232.toByte(), 0x00, 0x00,
+            )
+
+            // then
+            LupinePacketCodec.decodeStatus(pikoPacket)?.isHighBeamActive shouldBe false
         }
     }
 })

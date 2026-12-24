@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.happycode.karoo.lupinepiko.BuildConfig
 import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
 import org.happycode.karoo.lupinepiko.adapters.ble.LupineBleManager
@@ -40,11 +41,15 @@ import org.happycode.karoo.lupinepiko.adapters.ble.LupinePacketCodec
 import org.happycode.karoo.lupinepiko.application.AutoDimController
 import org.happycode.karoo.lupinepiko.application.BatteryAlertDispatcher
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
+import org.happycode.karoo.lupinepiko.application.HighBeamConnectGuard
 import org.happycode.karoo.lupinepiko.application.LightConfigRepository
 import org.happycode.karoo.lupinepiko.application.MonitorBatteryAlertsUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
+import org.happycode.karoo.lupinepiko.application.ReleaseHighBeamUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
+import org.happycode.karoo.lupinepiko.domain.LightTelemetry
+import org.happycode.karoo.lupinepiko.domain.LupineModel
 import timber.log.Timber
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -63,6 +68,7 @@ class LupinePikoExtension(
     private val quickDimToggleUseCase: QuickDimToggleUseCase = LupineServiceRegistry.quickDimToggle,
     private val cycleLightModeUseCase: CycleLightModeUseCase = LupineServiceRegistry.cycleLightMode,
     private val togglePowerUseCase: TogglePowerUseCase = LupineServiceRegistry.togglePower,
+    private val releaseHighBeamUseCase: ReleaseHighBeamUseCase = LupineServiceRegistry.releaseHighBeam,
     private val statusPollIntervalMs: Long = DEFAULT_STATUS_POLL_INTERVAL_MS,
     private val telemetryTimeoutMs: Long = DEFAULT_TELEMETRY_TIMEOUT_MS,
     private val batteryAlertDispatcher: BatteryAlertDispatcher = KarooBatteryAlertDispatcher(),
@@ -78,6 +84,7 @@ class LupinePikoExtension(
     private var activeConnectionToken: Any? = null
     private var autoDimObserverJob: Job? = null
     private var autoDimJob: Job? = null
+    private var highBeamGuardJob: Job? = null
     private var rideMotionProvider: KarooRideMotionProvider? = null
 
     override val types: List<DataTypeImpl> by lazy {
@@ -139,15 +146,31 @@ class LupinePikoExtension(
             Timber.plant(Timber.DebugTree())
         }
         startAutoDimObserver()
+        highBeamGuardJob = HighBeamConnectGuard(gateway, releaseHighBeamUseCase).start(defaultScope)
     }
 
     override fun onDestroy() {
         autoDimObserverJob?.cancel()
         autoDimObserverJob = null
+        highBeamGuardJob?.cancel()
+        highBeamGuardJob = null
         stopAutoDim()
         (batteryAlertDispatcher as? KarooBatteryAlertDispatcher)?.disconnect()
-        defaultScope.cancel()
+        releaseHighBeamThen { defaultScope.cancel() }
         super.onDestroy()
+    }
+
+    private fun releaseHighBeamThen(cleanUp: () -> Unit) {
+        when {
+            !gateway.state.value.isHighBeamOnNanoAf || !defaultScope.isActive -> cleanUp()
+            else -> defaultScope.launch {
+                try {
+                    withTimeoutOrNull(HIGH_BEAM_RELEASE_TIMEOUT_MS.milliseconds) { releaseHighBeamUseCase() }
+                } finally {
+                    cleanUp()
+                }
+            }
+        }
     }
 
     private fun startAutoDimObserver() {
@@ -333,13 +356,15 @@ class LupinePikoExtension(
         emitter.setCancellable {
             Timber.tag(TAG).d("connectDevice(): cancelled for uid=%s", uid)
             flowCollectionJob.cancel()
-            bleManager.stop()
-            bluetoothLease.release()
-            connectionKarooSystem.disconnect()
-            gateway.clearCommandSender(commandSender)
-            if (activeConnectionToken === sessionToken) {
-                activeConnectionToken = null
-                gateway.onConnectionChanged(false)
+            releaseHighBeamThen {
+                bleManager.stop()
+                bluetoothLease.release()
+                connectionKarooSystem.disconnect()
+                gateway.clearCommandSender(commandSender)
+                if (activeConnectionToken === sessionToken) {
+                    activeConnectionToken = null
+                    gateway.onConnectionChanged(false)
+                }
             }
         }
 
@@ -386,7 +411,7 @@ class LupinePikoExtension(
                             gateway.onTelemetryReceived(telemetry)
                             monitorBatteryAlerts(telemetry)
                             telemetryTimeoutJob?.cancel()
-                            telemetryTimeoutJob = launchTelemetryTimeout(sessionToken)
+                            telemetryTimeoutJob = launchTelemetryTimeout(sessionToken, telemetry.model)
                         }
                     }
                 }
@@ -405,12 +430,22 @@ class LupinePikoExtension(
                 }
             }
             if (statusPollIntervalMs <= 0L) break
-            delay(statusPollIntervalMs.milliseconds)
+            delay(statusPollIntervalFor(gateway.state.value.telemetry).milliseconds)
         }
     }
 
-    private fun CoroutineScope.launchTelemetryTimeout(sessionToken: Any): Job? =
-        telemetryTimeoutMs.takeIf { it > 0L }?.let { timeoutMs ->
+    private fun statusPollIntervalFor(telemetry: LightTelemetry?): Long = when (telemetry?.model) {
+        LupineModel.NANO_AF -> maxOf(statusPollIntervalMs, NANO_STATUS_POLL_INTERVAL_MS)
+        else -> statusPollIntervalMs
+    }
+
+    private fun telemetryTimeoutFor(model: LupineModel): Long = when (model) {
+        LupineModel.NANO_AF -> maxOf(telemetryTimeoutMs, NANO_TELEMETRY_TIMEOUT_MS)
+        else -> telemetryTimeoutMs
+    }
+
+    private fun CoroutineScope.launchTelemetryTimeout(sessionToken: Any, model: LupineModel): Job? =
+        telemetryTimeoutFor(model).takeIf { it > 0L }?.let { timeoutMs ->
             launch {
                 delay(timeoutMs.milliseconds)
                 if (activeConnectionToken === sessionToken) {
@@ -450,11 +485,14 @@ class LupinePikoExtension(
         private const val TAG = "PIKO_SCAN"
         private const val UID_PREFIX = "piko-"
         private const val DEFAULT_DISPLAY_NAME = "Lupine Piko"
+        private const val HIGH_BEAM_RELEASE_TIMEOUT_MS = 1_500L
 
         const val ACTION_TOGGLE_DIM = "action_toggle_dim"
         const val ACTION_CYCLE_MODE = "action_cycle_mode"
         const val ACTION_TOGGLE_POWER = "action_toggle_power"
         const val DEFAULT_STATUS_POLL_INTERVAL_MS = 2_000L
+        const val NANO_STATUS_POLL_INTERVAL_MS = 600_000L
+        const val NANO_TELEMETRY_TIMEOUT_MS = 1_500_000L
         const val DEFAULT_TELEMETRY_TIMEOUT_MS = 10_000L
 
         fun isLupineDeviceName(name: String): Boolean =

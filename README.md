@@ -2,6 +2,11 @@
 
 Hammerhead Karoo Extension to control a **Lupine Piko** Bluetooth light during rides.
 
+## Supported lamps
+- **Lupine Piko**
+- **Lupine SL Nano AF, older generation** (Bluetooth 4.x, 1200 lm, firmware `230701`, original Bluetooth remote). The lamp is switched with virtual button presses: off, low beam, high beam, daytime running light. See the protocol notes in [`docs/ble/lupine-ble-protocol.md`](docs/ble/lupine-ble-protocol.md), section 6.
+- **Not tested: the newer Lupine SL Nano AF generation with Bluetooth 5.2.** It may use a different protocol. The Karoo also seems to support Bluetooth 5.2 only partly, see issue #29.
+
 ## Features
 - **In-Ride Graphical Data Fields**: View active mode, power wattage, battery voltage, and beam status directly on your Karoo ride screens.
 - **Fast High-Beam / Dimmed Toggle (Dazzle Protection)**: Instantly dim the light for oncoming traffic with a single tap or Karoo button action, and return to your high-beam preset.
@@ -75,4 +80,3 @@ Once listed in Hammerhead's Extension Library (or configured via the Hammerhead 
 3. **Configure Parameters**:
    - Open the **Karoo Lupine Piko** companion app from the main app launcher.
    - Adjust your high-beam and dimmed presets, enabled cycle modes, battery pack capacity, and auto-dim when stopped settings.
-

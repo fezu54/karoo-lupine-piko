@@ -5,6 +5,7 @@ import org.happycode.karoo.lupinepiko.adapters.ble.DefaultLupineBleGateway
 import org.happycode.karoo.lupinepiko.adapters.storage.SharedPrefsLightConfigRepository
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
+import org.happycode.karoo.lupinepiko.application.ReleaseHighBeamUseCase
 import org.happycode.karoo.lupinepiko.application.SetLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.StepBrightnessUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
@@ -22,6 +23,7 @@ object LupineServiceRegistry {
     }
 
     val setLightMode: SetLightModeUseCase = SetLightModeUseCase(gateway)
+    val releaseHighBeam: ReleaseHighBeamUseCase = ReleaseHighBeamUseCase(gateway)
     val quickDimToggle: QuickDimToggleUseCase = QuickDimToggleUseCase(
         gateway = gateway,
         configRepository = configRepository,
