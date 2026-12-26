@@ -5,6 +5,7 @@
     <string name="status_disconnected">Karoo Disconnected</string>
     <string name="quick_dim_action_dim">DIM NOW (ONCOMING)</string>
     <string name="quick_dim_action_restore">HIGH BEAM</string>
+    <string name="action_toggle_dim">Toggle high/low beam</string>
     <string name="action_cycle_mode">Cycle Mode</string>
     <string name="action_power_toggle">Power On/Off</string>
     <string name="section_modes">Light Modes</string>

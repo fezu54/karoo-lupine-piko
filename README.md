@@ -75,4 +75,8 @@ Once listed in Hammerhead's Extension Library (or configured via the Hammerhead 
 3. **Configure Parameters**:
    - Open the **Karoo Lupine Piko** companion app from the main app launcher.
    - Adjust your high-beam and dimmed presets, enabled cycle modes, battery pack capacity, and auto-dim when stopped settings.
+4. **Assign Bonus Buttons (optional)**:
+   - Pair a controller with bonus buttons, such as SRAM AXS shifters, with your Karoo.
+   - Open the button configuration of that controller on the Karoo and choose a Karoo action.
+   - Under **Karoo Lupine Piko**, select `Toggle high/low beam`, `Cycle Mode`, or `Power On/Off`.
 

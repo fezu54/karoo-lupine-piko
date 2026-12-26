@@ -47,4 +47,15 @@
         icon="@drawable/ic_lamp_temp"
         typeId="lupine-lamp-temperature" />
 
+    <BonusAction
+        actionId="action_toggle_dim"
+        displayName="@string/action_toggle_dim" />
+
+    <BonusAction
+        actionId="action_cycle_mode"
+        displayName="@string/action_cycle_mode" />
+
+    <BonusAction
+        actionId="action_toggle_power"
+        displayName="@string/action_power_toggle" />
 </ExtensionInfo>

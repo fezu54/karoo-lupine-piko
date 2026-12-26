@@ -5,6 +5,7 @@
     <string name="status_disconnected">Karoo getrennt</string>
     <string name="quick_dim_action_dim">ABBLENDEN (GEGENVERKEHR)</string>
     <string name="quick_dim_action_restore">FERNLICHT</string>
+    <string name="action_toggle_dim">Fernlicht/Abblendlicht umschalten</string>
     <string name="action_cycle_mode">Modus wechseln</string>
     <string name="action_power_toggle">Ein / Aus</string>
     <string name="section_modes">Leuchtstufen</string>

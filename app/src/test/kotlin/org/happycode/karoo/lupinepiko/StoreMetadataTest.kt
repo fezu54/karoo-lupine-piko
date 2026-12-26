@@ -3,9 +3,11 @@ package org.happycode.karoo.lupinepiko
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.happycode.karoo.lupinepiko.extension.LupinePikoExtension
 import org.w3c.dom.Element
 import java.io.File
 import java.nio.ByteBuffer
@@ -78,6 +80,23 @@ class StoreMetadataTest : ShouldSpec({
         // then
         iconReference shouldBe "@drawable/ic_launcher_foreground"
         vectorDrawable.exists().shouldBeTrue()
+    }
+
+    should("declare every light action as bonus action in extension_info xml") {
+        // given
+        val bonusActions = parseXml("app/src/main/res/xml/extension_info.xml")
+            .getElementsByTagName("BonusAction")
+
+        // when
+        val actionIds = (0 until bonusActions.length)
+            .map { (bonusActions.item(it) as Element).getAttribute("actionId") }
+
+        // then
+        actionIds shouldContainExactlyInAnyOrder listOf(
+            LupinePikoExtension.ACTION_TOGGLE_DIM,
+            LupinePikoExtension.ACTION_CYCLE_MODE,
+            LupinePikoExtension.ACTION_TOGGLE_POWER,
+        )
     }
 
     should("include store icon and all five expected karoo screenshots in docs images") {
