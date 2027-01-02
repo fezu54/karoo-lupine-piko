@@ -137,3 +137,50 @@ Write 16 bytes to `CharacteristicConfigUUID` (wait `6000 ms` between UpSide and 
 - `byte[10..13]`: `LedId` bitmask for Level 0..3 (`1` = Main LED, `2` = Diffuse LED, etc.; on classic Peak UpSide, `0x40` is ORed)
 - `byte[14]`: Reserved (`0` on UpSide)
 - `byte[15]`: Check/trailer byte (`58` / `0x3A` on UpSide)
+
+---
+
+## 6. Lupine SL Nano AF (`HwId` high nibble `9`, e.g. `0x90`)
+
+This section describes the older generation of the Nano AF (Bluetooth 4.x, 1200 lm, firmware `230701`, tested only on that lamp). The newer generation with Bluetooth 5.2 has not been looked at and may behave differently.
+
+Observed on a real SL Nano AF (Bluetooth remote, software revision string `230701`). The lamp uses the same service and characteristics as the Piko, but has no adjustable brightness: only daytime running light, low beam and high beam.
+
+### 6.1 Commands (`CharacteristicNotifyUUID`)
+
+| Bytes          | Effect                                                                                   |
+|----------------|------------------------------------------------------------------------------------------|
+| `[0x74, 0x00]` | Status poll, the lamp answers with a 16-byte notification about 1.5 s later. The lamp flashes briefly on every poll, like on a button press |
+| `[0x74, 0x11]` | Main button, short press. Off: starts automatic daytime running light. Then: daytime running light, low beam, high beam, low beam, ... |
+| `[0x74, 0x12]` | Secondary button, short press. Always low beam, also from off                           |
+| `[0x74, 0x31]` | Main button, long press. Switches the lamp off                                          |
+| `[0x74, 0x32]` | Secondary button, long press. Daytime running light without the brightness automatic     |
+
+`6D ..` direct brightness commands are not used for this model.
+High beam is reached from any state with `[0x74, 0x12]` followed by `[0x74, 0x11]`. Allow a short pause between both commands.
+
+### 6.2 Status packet
+
+- `[3]`: `0x10` lamp on, `0x90` lamp off (`FL_OFF`).
+- `[4]`: status LEDs of the remote buttons. `0x01` green on (daytime running light or low beam), `0x04` blue on (high beam), `0x00` off.
+- Daytime running light and low beam cannot be told apart reliably. `[10]` varies with brightness and temperature and overlaps between modes.
+- The brightness automatic and its automatic switch from daytime running light to low beam send no notification. Poll the lamp to see the result. The extension polls a Nano AF right after connecting and then every ten minutes, because every poll makes the lamp flash.
+- `[5]` stayed `0`, so the consumed capacity is not available. The battery voltage is `[7] * 0.082` V. The factor comes from two comparisons with a multimeter while the lamp was off: 7.29 V at raw value 89 and 7.03 V at raw value 84. Near an empty battery the result is about 0.1 V too low.
+
+### 6.3 Behaviour of the lamp
+
+- The lamp connects to the remote after a button press, but not always on the first one. It then keeps the connection open. If this connection is lost while high beam is on, the lamp falls back to low beam after about 3 to 5 s. This also covers high beam that was switched on over Bluetooth.
+- Without a connection to the remote, high beam that was switched on over Bluetooth stays on, even after the Bluetooth connection ends. It is switched off with a short press on the main button of the remote (to low beam) or a command.
+
+### 6.4 Protection in the extension
+
+The lamp keeps high beam that came over Bluetooth, so the extension switches to low beam itself:
+
+- When the first status after connecting shows high beam, it sends low beam. This covers a reconnect after a dropout.
+- When the connection is ended on purpose (sensor removed, extension stopped) while high beam is on, it sends low beam first.
+
+If the connection breaks without notice, nothing can be sent. High beam then stays on until the next connection or until the remote switches it off.
+
+Shutting down the Karoo cannot be covered. Android turns Bluetooth off within milliseconds of the shutdown broadcast, before an app can send anything. Switch to low beam before shutting down.
+
+The lamp with firmware `230701` can only be connected in two situations: for about one minute after its battery is plugged in, and after it is switched off with a long press on the main button of the remote. It stops advertising as soon as a device connects. While the lamp is on, it does not start again after the connection ends, no matter how it ended. The remote keeps working.

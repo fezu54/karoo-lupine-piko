@@ -24,6 +24,7 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -35,6 +36,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,11 +55,14 @@ import org.happycode.karoo.lupinepiko.adapters.storage.SharedPrefsLightConfigRep
 import org.happycode.karoo.lupinepiko.application.BatteryAlertDispatcher
 import org.happycode.karoo.lupinepiko.application.CycleLightModeUseCase
 import org.happycode.karoo.lupinepiko.application.QuickDimToggleUseCase
+import org.happycode.karoo.lupinepiko.application.ReleaseHighBeamUseCase
 import org.happycode.karoo.lupinepiko.application.TogglePowerUseCase
 import org.happycode.karoo.lupinepiko.domain.BatteryAlertLevel
 import org.happycode.karoo.lupinepiko.domain.BleConnectionState
 import org.happycode.karoo.lupinepiko.domain.LightMode
 import org.happycode.karoo.lupinepiko.domain.LightState
+import org.happycode.karoo.lupinepiko.domain.LightTelemetry
+import org.happycode.karoo.lupinepiko.domain.LupineModel
 import org.happycode.karoo.lupinepiko.domain.QuickDimConfig
 import org.happycode.karoo.lupinepiko.domain.RideStatus
 
@@ -75,6 +81,8 @@ class LupinePikoExtensionTest : ShouldSpec({
         batteryAlertDispatcher: BatteryAlertDispatcher = BatteryAlertDispatcher { _, _ -> },
         isConnected: Boolean = true,
         commandSender: (suspend (ByteArray) -> Unit)? = {},
+        initialMode: LightMode = LightMode.MAX,
+        telemetry: LightTelemetry? = null,
         configRepo: SharedPrefsLightConfigRepository = SharedPrefsLightConfigRepository(),
         rideMotionProviderFactory: (Context) -> KarooRideMotionProvider = { mockk(relaxed = true) },
         karooSystem: KarooSystemService = mockk(relaxed = true),
@@ -83,12 +91,12 @@ class LupinePikoExtensionTest : ShouldSpec({
     ): LupinePikoExtension {
         gateway = if (commandSender != null) {
             DefaultLupineBleGateway(
-                initialState = LightState(currentMode = LightMode.MAX, isConnected = isConnected),
+                initialState = LightState(currentMode = initialMode, isConnected = isConnected, telemetry = telemetry),
                 commandSender = commandSender,
             )
         } else {
             DefaultLupineBleGateway(
-                initialState = LightState(currentMode = LightMode.MAX, isConnected = isConnected),
+                initialState = LightState(currentMode = initialMode, isConnected = isConnected, telemetry = telemetry),
             )
         }
         return LupinePikoExtension(
@@ -100,6 +108,7 @@ class LupinePikoExtensionTest : ShouldSpec({
             quickDimToggleUseCase = QuickDimToggleUseCase(gateway = gateway, configRepository = configRepo),
             cycleLightModeUseCase = CycleLightModeUseCase(gateway = gateway, configRepository = configRepo),
             togglePowerUseCase = TogglePowerUseCase(gateway = gateway, configRepository = configRepo),
+            releaseHighBeamUseCase = ReleaseHighBeamUseCase(gateway),
             statusPollIntervalMs = statusPollIntervalMs,
             telemetryTimeoutMs = telemetryTimeoutMs,
             batteryAlertDispatcher = batteryAlertDispatcher,
@@ -109,6 +118,19 @@ class LupinePikoExtensionTest : ShouldSpec({
             leaseIdGenerator = leaseIdGenerator,
         )
     }
+
+    fun nanoTelemetry(isHighBeamActive: Boolean = false) = LightTelemetry(
+        model = LupineModel.NANO_AF,
+        hardwareRevision = 0,
+        softwareRevision = 0,
+        isLampOff = false,
+        batteryVoltage = 8.8,
+        ledCurrentAmps = 0.0,
+        maxCurrentAmps = 0.0,
+        consumedAh = 0.0,
+        temperatureCelsius = 3.0,
+        isHighBeamActive = isHighBeamActive,
+    )
 
     fun setupScanningEnvironment(
         spyExtension: LupinePikoExtension
@@ -668,6 +690,81 @@ class LupinePikoExtensionTest : ShouldSpec({
         }
     }
 
+    should("keep Nano AF telemetry for twenty-five minutes without a new status") {
+        val testDispatcher = StandardTestDispatcher()
+        runTest(testDispatcher) {
+            // given
+            val connectionStateFlow = MutableStateFlow(BleConnectionState.DISCONNECTED)
+            val incomingDataFlow = MutableSharedFlow<ByteArray>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns connectionStateFlow
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns incomingDataFlow
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                statusPollIntervalMs = 3_000L,
+                telemetryTimeoutMs = 10_000L,
+            )
+            val nanoStatusPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0, 0x10, 0x01, 0, 0, 0x5F,
+                0, 0, 0x0A, 0, 0, 0, 0, 0,
+            )
+
+            // when
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", mockk(relaxed = true))
+            runCurrent()
+            connectionStateFlow.value = BleConnectionState.CONNECTED
+            incomingDataFlow.emit(nanoStatusPacket)
+            runCurrent()
+            advanceTimeBy(1_499_999L)
+            runCurrent()
+
+            // then
+            (gateway.state.value.telemetry != null) shouldBe true
+
+            // when
+            advanceTimeBy(1L)
+            runCurrent()
+
+            // then
+            gateway.state.value.telemetry shouldBe null
+        }
+    }
+
+    should("keep Nano AF telemetry without a time limit when telemetry timeouts are disabled") {
+        runTest(StandardTestDispatcher()) {
+            // given
+            val incomingDataFlow = MutableSharedFlow<ByteArray>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns incomingDataFlow
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                telemetryTimeoutMs = 0L,
+            )
+            val nanoStatusPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0, 0x10, 0x01, 0, 0, 0x5F,
+                0, 0, 0x0A, 0, 0, 0, 0, 0,
+            )
+
+            // when
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", mockk(relaxed = true))
+            runCurrent()
+            incomingDataFlow.emit(nanoStatusPacket)
+            runCurrent()
+            advanceTimeBy(LupinePikoExtension.NANO_TELEMETRY_TIMEOUT_MS + 1L)
+            runCurrent()
+
+            // then
+            gateway.state.value.telemetry?.model shouldBe LupineModel.NANO_AF
+        }
+    }
+
     should("connect alert dispatcher on create and disconnect it while cancelling scope when destroyed") {
         // given
         val lifecycleScope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
@@ -690,6 +787,210 @@ class LupinePikoExtensionTest : ShouldSpec({
         // then
         verify(exactly = 1) { karooSystem.disconnect() }
         lifecycleScope.isActive shouldBe false
+    }
+
+    should("switch a Nano AF to low beam before stopping the connection when connectDevice is cancelled") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                initialMode = LightMode.HIGH,
+                telemetry = nanoTelemetry(isHighBeamActive = true),
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+
+            // when
+            cancelSlot.captured.invoke()
+
+            // then
+            coVerifyOrder {
+                bleManager.writeCommand(LupinePacketCodec.encodeDownSideSwitch())
+                bleManager.stop()
+            }
+        }
+    }
+
+    should("stop the connection without sending commands when a Nano AF shows low beam on cancel") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                initialMode = LightMode.DIMMED,
+                telemetry = nanoTelemetry(),
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+
+            // when
+            cancelSlot.captured.invoke()
+
+            // then
+            coVerify(exactly = 0) { bleManager.writeCommand(any()) }
+            verify(exactly = 1) { bleManager.stop() }
+        }
+    }
+
+    should("leave the lamp of a newer connection alone when an older connection is cancelled") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            fun connectedManager() = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val olderManager = connectedManager()
+            val newerManager = connectedManager()
+            val managers = ArrayDeque(listOf(olderManager, newerManager))
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> managers.removeFirst() },
+                initialMode = LightMode.HIGH,
+                telemetry = nanoTelemetry(isHighBeamActive = true),
+            )
+            val olderEmitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelOlder = slot<() -> Unit>()
+            every { olderEmitter.setCancellable(capture(cancelOlder)) } returns Unit
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", olderEmitter)
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", mockk(relaxed = true))
+
+            // when
+            cancelOlder.captured.invoke()
+
+            // then
+            coVerify(exactly = 0) { newerManager.writeCommand(any()) }
+            verify(exactly = 1) { olderManager.stop() }
+            verify(exactly = 0) { newerManager.stop() }
+            gateway.state.value.currentMode shouldBe LightMode.HIGH
+        }
+    }
+
+    should("stop the connection after the release timeout when the low beam command hangs") {
+        runTest(StandardTestDispatcher()) {
+            // given
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns MutableSharedFlow()
+                every { incomingData } returns MutableSharedFlow()
+                coEvery { writeCommand(any()) } coAnswers { awaitCancellation() }
+            }
+            val karooSystem = mockk<KarooSystemService>(relaxed = true) {
+                every { connect(any()) } answers { firstArg<(Boolean) -> Unit>().invoke(true) }
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                initialMode = LightMode.HIGH,
+                telemetry = nanoTelemetry(isHighBeamActive = true),
+                karooSystem = karooSystem,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            runCurrent()
+
+            // when
+            cancelSlot.captured.invoke()
+            advanceTimeBy(LupinePikoExtension.HIGH_BEAM_RELEASE_TIMEOUT_MS - 1L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeDownSideSwitch()) }
+            verify(exactly = 0) { bleManager.stop() }
+
+            // when
+            advanceTimeBy(1L)
+            runCurrent()
+
+            // then
+            verify(exactly = 1) { bleManager.stop() }
+            verify(exactly = 1) { karooSystem.dispatch(ofType<ReleaseBluetooth>()) }
+        }
+    }
+
+    should("cancel the scope after the release timeout when the low beam command hangs on destroy") {
+        runTest(StandardTestDispatcher()) {
+            // given
+            val lifecycleScope = CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob())
+            val lifecycleExtension = createTestExtension(
+                scope = lifecycleScope,
+                commandSender = { awaitCancellation() },
+                initialMode = LightMode.HIGH,
+                telemetry = nanoTelemetry(isHighBeamActive = true),
+            )
+
+            // when
+            lifecycleExtension.onDestroy()
+            advanceTimeBy(LupinePikoExtension.HIGH_BEAM_RELEASE_TIMEOUT_MS - 1L)
+            runCurrent()
+
+            // then
+            lifecycleScope.isActive shouldBe true
+
+            // when
+            advanceTimeBy(1L)
+            runCurrent()
+
+            // then
+            lifecycleScope.isActive shouldBe false
+        }
+    }
+
+    should("switch a Nano AF to low beam before cancelling the scope when destroyed") {
+        // given
+        val lifecycleScope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+        val sentPayloads = mutableListOf<List<Byte>>()
+        val lifecycleExtension = createTestExtension(
+            scope = lifecycleScope,
+            commandSender = { sentPayloads += it.toList() },
+            initialMode = LightMode.HIGH,
+            telemetry = nanoTelemetry(isHighBeamActive = true),
+        )
+
+        // when
+        lifecycleExtension.onDestroy()
+
+        // then
+        sentPayloads shouldBe listOf(LupinePacketCodec.encodeDownSideSwitch().toList())
+        lifecycleScope.isActive shouldBe false
+    }
+
+    should("switch a Nano AF to low beam when the first status after connecting shows high beam") {
+        // given
+        val lifecycleScope = CoroutineScope(UnconfinedTestDispatcher() + SupervisorJob())
+        val sentPayloads = mutableListOf<List<Byte>>()
+        val lifecycleExtension = createTestExtension(
+            scope = lifecycleScope,
+            commandSender = { sentPayloads += it.toList() },
+            isConnected = false,
+            initialMode = LightMode.OFF,
+        )
+        lifecycleExtension.onCreate()
+
+        // when
+        gateway.onConnectionChanged(true)
+        gateway.onTelemetryReceived(nanoTelemetry(isHighBeamActive = true))
+
+        // then
+        sentPayloads shouldBe listOf(LupinePacketCodec.encodeDownSideSwitch().toList())
+        lifecycleScope.cancel()
     }
 
     should("delegate onBonusAction to handleAction") {
@@ -745,6 +1046,81 @@ class LupinePikoExtensionTest : ShouldSpec({
             // then
             coVerify(exactly = 3) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
             cancelSlot.captured.invoke()
+        }
+    }
+
+    should("poll a Nano AF only every ten minutes") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val incomingDataFlow = MutableSharedFlow<ByteArray>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns incomingDataFlow
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                initialMode = LightMode.DIMMED,
+                telemetry = null,
+            )
+            val nanoStatusPacket = byteArrayOf(
+                0x74, 0x90.toByte(), 0, 0x10, 0x01, 0, 0, 0x5F,
+                0, 0, 0x0A, 0, 0, 0, 0, 0,
+            )
+            val emitter = mockk<Emitter<DeviceEvent>>(relaxed = true)
+            val cancelSlot = slot<() -> Unit>()
+            every { emitter.setCancellable(capture(cancelSlot)) } returns Unit
+
+            // when
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", emitter)
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+            advanceTimeBy(1_500L)
+            incomingDataFlow.emit(nanoStatusPacket)
+            advanceTimeBy(599_999L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 1) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+
+            // when
+            advanceTimeBy(1L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 2) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
+            cancelSlot.captured.invoke()
+        }
+    }
+
+    should("keep the ten minute polling of a Nano AF after telemetry is lost") {
+        runTest(UnconfinedTestDispatcher()) {
+            // given
+            val notificationsEnabledFlow = MutableSharedFlow<Unit>()
+            val bleManager = mockk<LupineBleManager>(relaxed = true) {
+                every { connectionState } returns MutableStateFlow(BleConnectionState.CONNECTED)
+                every { notificationsEnabled } returns notificationsEnabledFlow
+                every { incomingData } returns MutableSharedFlow()
+            }
+            val extensionWithBle = createTestExtension(
+                scope = backgroundScope,
+                bleManagerFactory = { _, _ -> bleManager },
+                initialMode = LightMode.DIMMED,
+                telemetry = nanoTelemetry(),
+            )
+            extensionWithBle.connectDevice("piko-11:22:33:44:55:66", mockk(relaxed = true))
+            notificationsEnabledFlow.emit(Unit)
+            runCurrent()
+
+            // when
+            gateway.onTelemetryLost()
+            advanceTimeBy(LupinePikoExtension.NANO_STATUS_POLL_INTERVAL_MS + 10_000L)
+            runCurrent()
+
+            // then
+            coVerify(exactly = 2) { bleManager.writeCommand(LupinePacketCodec.encodeStatusPoll()) }
         }
     }
 

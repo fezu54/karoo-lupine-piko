@@ -1,6 +1,11 @@
 # Karoo Lupine Piko Extension
 
-Hammerhead Karoo Extension to control a **Lupine Piko** Bluetooth light during rides.
+Hammerhead Karoo Extension to control **Lupine** Bluetooth lights during rides.
+
+## Supported lamps
+- **Lupine Piko, Blika, Blika 2, and Alpha**
+- **Lupine SL Nano AF, older generation** (Bluetooth 4.x, 1200 lm, firmware `230701`, original Bluetooth remote)
+- **Not tested: the newer Lupine SL Nano AF generation with Bluetooth 5.2.** It may use a different protocol. The Karoo also seems to support Bluetooth 5.2 only partly, see issue #29.
 
 ## Features
 - **In-Ride Graphical Data Fields**: View active mode, power wattage, battery voltage, and beam status directly on your Karoo ride screens.
@@ -69,6 +74,7 @@ Once listed in Hammerhead's Extension Library (or configured via the Hammerhead 
    - Turn on your Lupine Piko lamp so Bluetooth is active.
    - On the Karoo, open **Settings** > **Sensors** > **Add Sensor**.
    - Select your Lupine lamp.
+   - **Lupine SL Nano AF:** If the Karoo loses the lamp, stop and switch the lamp off with a long press on the main button of the remote. Then start the sensor scan on the Karoo right away. Switch the lamp on again once it is connected.
 2. **Add Data Fields**:
    - Open your preferred Karoo Ride Profile.
    - Edit the screen layout and add Lupine fields such as `Lupine Light Control`, `Lupine Brightness Bar`, or battery and power telemetry fields.
@@ -79,4 +85,3 @@ Once listed in Hammerhead's Extension Library (or configured via the Hammerhead 
    - Pair a controller with bonus buttons, such as SRAM AXS shifters, with your Karoo.
    - Open the button configuration of that controller on the Karoo and choose a Karoo action.
    - Under **Karoo Lupine Piko**, select `Toggle high/low beam`, `Cycle Mode`, or `Power On/Off`.
-

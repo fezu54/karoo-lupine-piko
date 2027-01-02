@@ -26,10 +26,12 @@ object LupinePacketCodec {
 
     private const val STATUS_PACKET_SIZE = 16
     private const val LAMP_FLAG_OFF = 0x80
+    private const val LED_FLAG_BLUE_ON = 0x04
     private const val CLASSIC_MIN_POWER = 15
 
     private const val RESOLUTION_AH = 0.013
     private const val RESOLUTION_U_PIKO_R_2019 = 0.09
+    private const val RESOLUTION_U_NANO_AF = 0.082
     private const val RESOLUTION_U_CLASSIC = 0.059
     private const val RESOLUTION_I_DIVISOR = 232.0
     private const val RESOLUTION_I_BASE = 3.0
@@ -48,13 +50,29 @@ object LupinePacketCodec {
 
     fun encodeDownSideSwitchOff(): ByteArray = byteArrayOf(CMD_STATUS_POLL, BUTTON_DOWNSIDE_OFF)
 
+    fun encodeMode(
+        mode: LightMode,
+        softwareRevision: Int = 0,
+        model: LupineModel = LupineModel.PIKO_R_2019,
+    ): List<ByteArray> = when (model) {
+        LupineModel.NANO_AF -> encodeNanoMode(mode)
+        else -> listOf(encodeDirectMode(mode = mode, softwareRevision = softwareRevision, model = model))
+    }
+
+    private fun encodeNanoMode(mode: LightMode): List<ByteArray> = when {
+        mode == LightMode.OFF -> listOf(encodeUpSideSwitchOff())
+        mode.isBright -> listOf(encodeDownSideSwitch(), encodeUpSideSwitch())
+        else -> listOf(encodeDownSideSwitch())
+    }
+
     fun encodeDirectMode(
         mode: LightMode,
         softwareRevision: Int = 0,
         model: LupineModel = LupineModel.PIKO_R_2019,
-    ): ByteArray = when (mode) {
-        LightMode.OFF -> encodeUpSideSwitchOff()
+    ): ByteArray = when {
+        mode == LightMode.OFF && model != LupineModel.NANO_AF -> encodeUpSideSwitchOff()
         else -> when (model) {
+            LupineModel.NANO_AF -> error("Nano AF has no direct brightness mode, use encodeMode")
             LupineModel.PIKO_R_2019 -> byteArrayOf(
                 CMD_MODE_ID,
                 DEVICE_ID_PIKO_R_2019,
@@ -100,6 +118,8 @@ object LupinePacketCodec {
             val model = decodeModel(highNibble = highNibble, lowNibble = lowNibble)
             val swRev = packet[2].toInt() and 0xFF
             val lampFlag = packet[3].toInt() and 0xFF
+            val isLampOff = (lampFlag and LAMP_FLAG_OFF) != 0
+            val ledFlag = packet[4].toInt() and 0xFF
             val ahCountHigh = packet[5].toInt() and 0xFF
             val adUAkku = packet[7].toInt() and 0xFF
             val adILed = packet[8].toInt() and 0xFF
@@ -108,6 +128,7 @@ object LupinePacketCodec {
 
             val voltageFactor = when (model) {
                 LupineModel.PIKO_R_2019 -> RESOLUTION_U_PIKO_R_2019
+                LupineModel.NANO_AF -> RESOLUTION_U_NANO_AF
                 else -> RESOLUTION_U_CLASSIC
             }
 
@@ -115,12 +136,13 @@ object LupinePacketCodec {
                 model = model,
                 hardwareRevision = lowNibble,
                 softwareRevision = swRev,
-                isLampOff = (lampFlag and LAMP_FLAG_OFF) != 0,
+                isLampOff = isLampOff,
                 batteryVoltage = adUAkku * voltageFactor,
                 ledCurrentAmps = (adILed / RESOLUTION_I_DIVISOR) * RESOLUTION_I_BASE,
                 maxCurrentAmps = (mKeyI / RESOLUTION_I_DIVISOR) * RESOLUTION_I_BASE,
                 consumedAh = ahCountHigh * RESOLUTION_AH,
                 temperatureCelsius = decodeTemperature(adTemp),
+                isHighBeamActive = !isLampOff && model == LupineModel.NANO_AF && (ledFlag and LED_FLAG_BLUE_ON) != 0,
             )
         }
 
@@ -132,6 +154,7 @@ object LupinePacketCodec {
             else -> LupineModel.UNKNOWN
         }
         6 -> LupineModel.ALPHA
+        9 -> LupineModel.NANO_AF
         else -> LupineModel.UNKNOWN
     }
 

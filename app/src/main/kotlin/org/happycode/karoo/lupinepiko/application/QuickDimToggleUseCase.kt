@@ -12,6 +12,8 @@ class QuickDimToggleUseCase(
         val config = configRepository.config.value
 
         val targetMode = when {
+            currentState.currentMode == LightMode.OFF && currentState.model?.startsInLowBeam == true ->
+                LightMode.DIMMED
             currentState.currentMode == LightMode.OFF -> config.highBeamMode
             currentState.currentMode == config.dimmedMode || currentState.isDimmedForOncoming ->
                 currentState.previousBrightMode.takeIf { it.isBright } ?: config.highBeamMode

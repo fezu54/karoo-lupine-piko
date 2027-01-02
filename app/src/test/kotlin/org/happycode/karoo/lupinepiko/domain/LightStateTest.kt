@@ -19,6 +19,49 @@ class LightStateTest : ShouldSpec({
             maxState.isDimmedForOncoming shouldBe false
         }
 
+        should("report high beam on a Nano AF even without telemetry") {
+            // given
+            val state = LightState(
+                currentMode = LightMode.HIGH,
+                isConnected = true,
+                telemetry = null,
+                model = LupineModel.NANO_AF,
+            )
+
+            // then
+            state.isHighBeamOnNanoAf shouldBe true
+            state.copy(currentMode = LightMode.DIMMED).isHighBeamOnNanoAf shouldBe false
+            state.copy(isConnected = false).isHighBeamOnNanoAf shouldBe false
+            state.copy(model = LupineModel.PIKO_R_2019).isHighBeamOnNanoAf shouldBe false
+            state.copy(model = null).isHighBeamOnNanoAf shouldBe false
+        }
+
+        should("turn off when the power is toggled while the lamp is on") {
+            // given
+            val state = LightState(currentMode = LightMode.DIMMED)
+
+            // then
+            state.nextPowerToggleMode(fallbackBrightMode = LightMode.MAX) shouldBe LightMode.OFF
+        }
+
+        should("restore the previous mode on power on only when it was bright") {
+            // given
+            val afterHigh = LightState(previousBrightMode = LightMode.HIGH)
+            val afterLow = LightState(previousBrightMode = LightMode.LOW)
+
+            // then
+            afterHigh.nextPowerToggleMode(fallbackBrightMode = LightMode.MAX) shouldBe LightMode.HIGH
+            afterLow.nextPowerToggleMode(fallbackBrightMode = LightMode.MAX) shouldBe LightMode.MAX
+        }
+
+        should("start a Nano AF in low beam on power on") {
+            // given
+            val state = LightState(previousBrightMode = LightMode.HIGH, model = LupineModel.NANO_AF)
+
+            // then
+            state.nextPowerToggleMode(fallbackBrightMode = LightMode.MAX) shouldBe LightMode.DIMMED
+        }
+
         should("provide expected default cycle modes and preset groups when accessed") {
             // then
             LightMode.defaultCycleModes.shouldContainExactly(
